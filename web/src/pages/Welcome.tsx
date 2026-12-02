@@ -1,11 +1,13 @@
 /**
  * Onboarding (7.5): a new company sets up, step by step, with a progress bar.
- * Each step saves on its own, so people can stop and come back. Three steps
+ * Each step saves on its own, so people can stop and come back. Four steps
  * are needed before Talos may message anyone: the company and its commercial
- * registration, the owner (for Najiz), and the signed authorization letter.
+ * registration, the owner (for Najiz), the signed authorization letter, and
+ * the company's own WhatsApp number (the company becomes active without it,
+ * but nothing is sent until it works).
  */
 import {
-  Building2, CheckCircle2, Circle, Download, FileSpreadsheet, FileText, Landmark, PenLine, Settings2, Upload, UserPlus, UserRound, Users,
+  Building2, CheckCircle2, Circle, Download, FileSpreadsheet, FileText, Landmark, MessageCircle, PenLine, Settings2, Upload, UserPlus, UserRound, Users,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -16,12 +18,14 @@ import { Field, FormError, errorText } from '../components/ui';
 import { useI18n, type MessageKey } from '../i18n';
 import { ibanOk, saudiIdOk, vatOk } from '../lib/ids';
 import { RulesForm } from './Settings';
+import { WhatsAppPanel } from './WhatsApp';
 
 const ICONS: Record<OnboardingStep, ReactNode> = {
   company: <Building2 size={18} />,
   owner: <UserRound size={18} />,
   bank: <Landmark size={18} />,
   authorization: <PenLine size={18} />,
+  whatsapp: <MessageCircle size={18} />,
   rules: <Settings2 size={18} />,
   debtors: <Users size={18} />,
 };
@@ -121,6 +125,7 @@ export function WelcomePage() {
               {step === 'owner' && <OwnerStep o={o} canEdit={isOwner} onDone={() => next('owner')} />}
               {step === 'bank' && <BankStep o={o} canEdit={isOwner} onDone={() => next('bank')} />}
               {step === 'authorization' && <AuthorizationStep o={o} canEdit={isOwner} onDone={() => next('authorization')} />}
+              {step === 'whatsapp' && <WhatsAppPanel onDone={() => next('whatsapp')} />}
               {step === 'rules' && <RulesStep onDone={() => next('rules')} />}
               {step === 'debtors' && <DebtorsStep onDone={() => next('debtors')} />}
             </div>

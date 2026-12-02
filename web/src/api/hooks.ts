@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext } from 'react';
 import type { DataSource, DebtQuery, DisputeDecision, PaymentInput } from './source';
-import type { ApproveFilingInput, InvoiceDetailsInput, NajizUploadKind, DocType, FollowUpRules, LegalStatusInput, NajizDetailsInput, NewDebtorInput, OnboardingFileKind, OnboardingInput, User } from './types';
+import type { ApproveFilingInput, InvoiceDetailsInput, WhatsAppSignup, NajizUploadKind, DocType, FollowUpRules, LegalStatusInput, NajizDetailsInput, NewDebtorInput, OnboardingFileKind, OnboardingInput, User } from './types';
 
 export const SourceContext = createContext<DataSource | null>(null);
 
@@ -141,6 +141,16 @@ export const useUploadLegalFile = () =>
 export const useMakePack = () => useAction((s, debtId: string) => s.makePack(debtId), ['legalCase', 'documents']);
 export const useAddLegalStatus = () => useAction((s, a: { debtId: string; input: LegalStatusInput }) => s.addLegalStatus(a.debtId, a.input), LEGAL_VIEWS);
 const BILLING_VIEWS = ['billing', 'me', 'notifications'];
+
+// The company's own WhatsApp number (0013)
+export const useWhatsApp = (enabled = true) => {
+  const s = useSource();
+  return useQuery({ queryKey: ['whatsapp'], queryFn: () => s.whatsapp(), enabled });
+};
+const WHATSAPP_VIEWS = ['whatsapp', 'onboarding', 'templates', 'notifications', 'billing', 'me'];
+export const useConnectWhatsApp = () => useAction((s, input: WhatsAppSignup) => s.connectWhatsApp(input), WHATSAPP_VIEWS);
+export const useRetryWhatsApp = () => useAction((s, _: void) => s.retryWhatsApp(), WHATSAPP_VIEWS);
+export const useDisconnectWhatsApp = () => useAction((s, _: void) => s.disconnectWhatsApp(), WHATSAPP_VIEWS);
 export const usePayNow = () => useAction((s, _: void) => s.payNow(), BILLING_VIEWS);
 export const useSetCancel = () => useAction((s, cancel: boolean) => s.setCancel(cancel), BILLING_VIEWS);
 export const useSaveInvoiceDetails = () =>

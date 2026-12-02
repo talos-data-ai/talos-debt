@@ -886,7 +886,7 @@ describe('sign-up and onboarding (7.5)', () => {
     await user.click(screen.getByRole('button', { name: en('signup.submit') }));
     expect(await screen.findByRole('heading', { name: en('welcome.title') })).toBeInTheDocument();
     expect(signed).toEqual([expect.objectContaining({ plan: 'legal', period: 'monthly', cr_number: '4030000000', accepted_terms: true })]);
-    expect(screen.getByText(en('welcome.progress', { done: 0, total: 6 }))).toBeInTheDocument();
+    expect(screen.getByText(en('welcome.progress', { done: 0, total: 7 }))).toBeInTheDocument();
 
     // Company: the unified number is checked, and the commercial registration must be a PDF.
     await user.click(screen.getByRole('button', { name: en('welcome.saveNext') }));
@@ -901,7 +901,7 @@ describe('sign-up and onboarding (7.5)', () => {
 
     // Owner: the ID number is checked, then only its last four digits are shown.
     expect(await screen.findByRole('heading', { name: en('welcome.step.owner') })).toBeInTheDocument();
-    expect(screen.getByText(en('welcome.progress', { done: 1, total: 6 }))).toBeInTheDocument();
+    expect(screen.getByText(en('welcome.progress', { done: 1, total: 7 }))).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: en('idtype.iqama') }));
     await user.type(screen.getByLabelText(en('welcome.idNumber')), '1000000100');
     await user.click(screen.getByRole('button', { name: en('welcome.saveNext') }));
@@ -920,6 +920,24 @@ describe('sign-up and onboarding (7.5)', () => {
     // Authorization: the letter to sign is a Word file to download.
     await user.click(screen.getByRole('button', { name: new RegExp(en('welcome.step.authorization')) }));
     expect(await screen.findByRole('link', { name: en('welcome.authDownload') })).toHaveAttribute('download', 'authorization-letter.docx');
+
+    // WhatsApp: the company says whether the number stays on the Business app, then Meta's window opens.
+    await user.click(screen.getByRole('button', { name: new RegExp(en('welcome.step.whatsapp')) }));
+    const connect = await screen.findByRole('button', { name: en('wa.connect') });
+    expect(connect).toBeDisabled();
+    await user.click(screen.getByRole('radio', { name: new RegExp(en('wa.app')) }));
+    await user.click(connect);
+    expect(await screen.findByText(en('wa.before'))).toBeInTheDocument();
+    expect(screen.getByText(en('wa.appInUse.yes'))).toBeInTheDocument();
+    expect(await screen.findByText(en('welcome.progress', { done: 3, total: 7 }))).toBeInTheDocument();
+  });
+
+  it('settings, then WhatsApp: the number and what WhatsApp still has to approve; staff cannot change it', async () => {
+    renderAt('/settings/whatsapp', demoSource, 'ar');
+    expect(await screen.findByRole('heading', { name: ar('wa.title') })).toBeInTheDocument();
+    expect(screen.getByText(ar('wa.step.templates', { approved: 12, total: 12 }))).toBeInTheDocument();
+    expect(screen.getByText('+966551234567')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: ar('wa.disconnect') })).not.toBeInTheDocument();
   });
 
   it('a company still setting up sees a banner on every page that leads to setup', async () => {

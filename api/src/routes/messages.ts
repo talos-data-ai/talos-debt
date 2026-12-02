@@ -22,6 +22,7 @@ const BLOCKED_STATUS: Record<SendBlocked['code'], number> = {
   payment_needed: 402,
   trial_ended: 402,
   subscription_ended: 402,
+  whatsapp_not_connected: 409,
 };
 
 /** Manual sending by staff from the dashboard. */

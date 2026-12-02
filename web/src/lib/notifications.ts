@@ -18,6 +18,8 @@ export function notificationText(n: Notification, t: I18n['t'], formatDate?: I18
     reminders: d.reminders ?? 0,
     number: d.number ?? '',
     status: d.status ?? '',
+    phone: d.phone ?? '',
+    language: d.language ? t(`lang.${d.language}` as Parameters<typeof t>[0]) : '',
   };
   const event = d.event ?? legacyEvent(n);
   switch (event) {
@@ -57,6 +59,11 @@ export function notificationText(n: Notification, t: I18n['t'], formatDate?: I18
     case 'credit_note_ready':
     case 'invoice_rejected':
     case 'invoice_details_needed':
+    case 'whatsapp_connected':
+    case 'whatsapp_problem':
+    case 'template_refused':
+    case 'whatsapp_name_declined':
+    case 'whatsapp_quality':
       return t(`note.${event}`, vars);
     default:
       return n.title;
@@ -89,5 +96,6 @@ export function notificationLink(n: Notification): string | null {
   if (n.data?.debtor_id) return `/debtors/${n.data.debtor_id}`;
   if (event === 'legal_ready' || event === 'najiz_stopped') return '/legal';
   if (n.target_table === 'billing') return '/settings/billing';
+  if (n.target_table === 'sender_numbers') return '/settings/whatsapp';
   return null;
 }

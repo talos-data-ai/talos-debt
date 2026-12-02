@@ -27,7 +27,11 @@ const workerPool = createPool(config.WORKER_DATABASE_URL);
 await assertRlsEnforced(pool);
 await assertWorkerRole(workerPool);
 
-const sender = config.WHATSAPP_TOKEN ? new MetaCloudSender(config.WHATSAPP_TOKEN, config.WHATSAPP_API_VERSION) : undefined;
+// Talos's own token; numbers companies connected send with their own (0013).
+const sender =
+  config.WHATSAPP_TOKEN || config.WHATSAPP_CONNECT === 'meta'
+    ? new MetaCloudSender(config.WHATSAPP_TOKEN ?? '', config.WHATSAPP_API_VERSION)
+    : undefined;
 const log = {
   info: (o: object, msg: string) => console.log(JSON.stringify({ level: 'info', time: new Date().toISOString(), msg, ...o })),
   error: (o: object, msg: string) =>

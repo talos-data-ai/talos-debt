@@ -3077,3 +3077,110 @@ input[type='time'] {
 .details-form legend + .field-hint {
   margin: 0;
 }
+
+/* ---------------------------------------------------------------- WhatsApp number (0013) */
+.wa-panel .panel-title svg {
+  color: var(--accent-ink);
+}
+.wa-lead {
+  margin: 0 0 var(--space-4);
+  max-inline-size: 65ch;
+  color: var(--ink-2);
+}
+.wa-connect .callout {
+  margin-block-end: var(--space-4);
+}
+.wa-choice {
+  margin-block-end: var(--space-4);
+  max-inline-size: 60ch;
+}
+.wa-choice > legend {
+  font-weight: 600;
+}
+.wa-need {
+  margin-block-end: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-inline-start: 3px solid var(--line-strong);
+  max-inline-size: 65ch;
+}
+.wa-need h3,
+.wa-refused h3,
+.wa-steps-title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.wa-need ul {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  display: grid;
+  gap: var(--space-1);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.wa-connected .callout {
+  margin-block-end: var(--space-4);
+}
+.wa-steps {
+  list-style: none;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+.wa-step {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+.wa-step-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--panel-sunken);
+  color: var(--ink-3);
+}
+.wa-step.is-done .wa-step-icon {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.wa-step.is-refused .wa-step-icon {
+  background: var(--red-100);
+  color: var(--red-700);
+}
+.wa-step.is-waiting {
+  color: var(--ink-2);
+}
+.wa-refused {
+  margin-block-end: var(--space-4);
+}
+.wa-refused ul {
+  margin: 0 0 var(--space-2);
+  padding-inline-start: var(--space-4);
+  font-size: var(--text-sm);
+  display: grid;
+  gap: var(--space-1);
+}
+.wa-disconnect {
+  color: var(--red-700);
+  margin-inline-end: auto;
+}
+:root[data-theme='dark'] .wa-step.is-refused .wa-step-icon {
+  background: color-mix(in srgb, var(--red-500) 22%, transparent);
+  color: #ffb4b4;
+}
+:root[data-theme='dark'] .wa-disconnect {
+  color: #ffb4b4;
+}
+.wa-panel .panel-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wa-need ul {
+  list-style: disc;
+}

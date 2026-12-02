@@ -4,6 +4,7 @@ import type { Config } from '../config.js';
 import { withTenant, type TenantContext } from '../db.js';
 import type { WhatsAppSender } from '../whatsapp/client.js';
 import { loadRules, localDayAndTime, withinWorkingHours } from '../whatsapp/outbound.js';
+import { sealFor } from '../whatsapp/seal.js';
 import { checkReply, FALLBACK_REPLY, parseDecision, type Decision } from './decision.js';
 import { buildSystemPrompt, buildUserPrompt, type AgentContext, type AgentDebt } from './prompt.js';
 
@@ -22,6 +23,8 @@ export interface InboundMessage {
   text: string;
   hasMedia: boolean;
   receivedAt: Date;
+  /** Meta's id of the number the message was sent to (metadata.phone_number_id). */
+  toPhoneNumberId?: string;
 }
 
 export type InboundResult =
@@ -42,16 +45,26 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
  * Which client and debtor a phone belongs to. Uses the worker role, because the
  * client is not known yet. If the same phone belongs to debtors of several
  * clients, the client that messaged that phone most recently wins.
+ * A message to a company's own number (0013) belongs to that company only.
  * In development, replies from WHATSAPP_DEV_REDIRECT_TO belong to whoever we
  * last messaged (the mirror of the outbound redirect).
  */
-async function resolveSender(deps: InboundDeps, from: string) {
+async function resolveSender(deps: InboundDeps, from: string, toPhoneNumberId?: string) {
   const devReply = deps.config.NODE_ENV !== 'production' && from === deps.config.WHATSAPP_DEV_REDIRECT_TO;
+  const ownerOfNumber = toPhoneNumberId
+    ? (
+        await deps.workerPool.query<{ client_id: string }>(
+          `SELECT client_id FROM app.sender_numbers WHERE phone_number_id = $1 AND client_id IS NOT NULL`,
+          [toPhoneNumberId],
+        )
+      ).rows[0]?.client_id ?? null
+    : null;
   const { rows } = await deps.workerPool.query<{ client_id: string; debtor_id: string; phone_id: string }>(
     devReply
       ? `SELECT m.client_id, m.debtor_id, m.phone_id
            FROM app.messages m
           WHERE m.direction = 'outbound' AND m.channel = 'whatsapp' AND m.phone_id IS NOT NULL
+            AND ($1::uuid IS NULL OR m.client_id = $1)
           ORDER BY m.created_at DESC LIMIT 1`
       : `SELECT p.client_id, p.debtor_id, p.id AS phone_id
            FROM app.debtor_phones p
@@ -59,10 +72,10 @@ async function resolveSender(deps: InboundDeps, from: string) {
              SELECT max(m.created_at) AS last_out FROM app.messages m
               WHERE m.client_id = p.client_id AND m.phone_id = p.id AND m.direction = 'outbound'
            ) lo ON true
-          WHERE p.phone_e164 = $1
+          WHERE p.phone_e164 = $1 AND ($2::uuid IS NULL OR p.client_id = $2)
           ORDER BY lo.last_out DESC NULLS LAST, p.created_at DESC
           LIMIT 1`,
-    devReply ? [] : [from],
+    devReply ? [ownerOfNumber] : [from, ownerOfNumber],
   );
   return rows[0];
 }
@@ -84,7 +97,7 @@ function localDate(now: Date, timeZone: string): string {
  * and reply (or hold the reply for staff).
  */
 export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Promise<InboundResult> {
-  const who = await resolveSender(deps, msg.from);
+  const who = await resolveSender(deps, msg.from, msg.toPhoneNumberId);
   if (!who) return { status: 'unknown_sender' };
   const ctx: TenantContext = { clientId: who.client_id, actorType: 'ai' };
 
@@ -305,11 +318,18 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   }
 
   // 5. Send the reply (free text is allowed: the person wrote to us just now).
-  const phoneNumberId = deps.config.WHATSAPP_PHONE_NUMBER_ID ?? (await senderPhoneNumberId(deps, ctx));
+  const own = await senderNumber(deps, ctx);
+  const phoneNumberId = deps.config.WHATSAPP_PHONE_NUMBER_ID ?? own?.phone_number_id;
+  // The company's own number answers with the company's own token (0013).
+  const seal = sealFor(deps.config);
+  const accessToken =
+    !deps.config.WHATSAPP_PHONE_NUMBER_ID && own?.token_enc && seal ? seal.open(own.token_enc) : undefined;
   const to = (deps.config.NODE_ENV !== 'production' && deps.config.WHATSAPP_DEV_REDIRECT_TO) || msg.from;
-  const result = phoneNumberId
-    ? await deps.sender!.sendText({ phoneNumberId, to, text: replyText })
-    : ({ ok: false, errorCode: 'no_sender_number', errorMessage: 'No sender number', retryable: false } as const);
+  const result = !phoneNumberId
+    ? ({ ok: false, errorCode: 'no_sender_number', errorMessage: 'No sender number', retryable: false } as const)
+    : own?.is_own && !accessToken && !deps.config.WHATSAPP_PHONE_NUMBER_ID
+      ? ({ ok: false, errorCode: 'no_token', errorMessage: 'No WhatsApp token for this number', retryable: false } as const)
+      : await deps.sender!.sendText({ phoneNumberId, to, text: replyText, accessToken });
 
   await withTenant(deps.pool, ctx, (db) =>
     result.ok
@@ -332,13 +352,15 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   };
 }
 
-async function senderPhoneNumberId(deps: InboundDeps, ctx: TenantContext): Promise<string | undefined> {
+async function senderNumber(deps: InboundDeps, ctx: TenantContext) {
   return withTenant(deps.pool, ctx, async (db) => {
-    const { rows } = await db.query<{ phone_number_id: string }>(
-      `SELECT sn.phone_number_id FROM app.clients c
+    const { rows } = await db.query<{ phone_number_id: string; is_own: boolean; token_enc: Buffer | null }>(
+      `SELECT sn.phone_number_id, sn.client_id IS NOT NULL AS is_own,
+              (SELECT s.token_enc FROM app.whatsapp_secret(sn.id) s) AS token_enc
+         FROM app.clients c
          JOIN app.sender_numbers sn ON sn.id = c.sender_number_id AND sn.status = 'active'
         WHERE c.id = app.current_client_id()`,
     );
-    return rows[0]?.phone_number_id;
+    return rows[0];
   });
 }

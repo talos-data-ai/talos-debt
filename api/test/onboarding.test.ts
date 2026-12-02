@@ -131,6 +131,8 @@ describe('setting up', () => {
       { key: 'owner', done: false, required: true },
       { key: 'bank', done: false, required: false },
       { key: 'authorization', done: false, required: true },
+      // The development database has Talos's shared test number, which new companies get.
+      { key: 'whatsapp', done: true, required: true },
       { key: 'rules', done: false, required: false },
       { key: 'debtors', done: false, required: false },
     ]);
@@ -197,8 +199,8 @@ describe('setting up', () => {
   });
 
   it('rules and debtors can be marked done without data', async () => {
-    expect((await patch('rules', {})).json().onboarding.steps[4].done).toBe(true);
-    expect((await patch('debtors', {})).json().onboarding.steps[5].done).toBe(true);
+    expect((await patch('rules', {})).json().onboarding.steps[5].done).toBe(true);
+    expect((await patch('debtors', {})).json().onboarding.steps[6].done).toBe(true);
     expect((await patch('nothing', {})).statusCode).toBe(404);
   });
 

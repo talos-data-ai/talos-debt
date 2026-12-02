@@ -127,6 +127,10 @@ export const httpSource: DataSource = {
     return { debtorId: res.debtor.id };
   },
 
+  whatsapp: () => request('GET', '/api/whatsapp'),
+  connectWhatsApp: (input) => request('POST', '/api/whatsapp/connect', input),
+  retryWhatsApp: () => request('POST', '/api/whatsapp/retry', {}),
+  disconnectWhatsApp: () => request('POST', '/api/whatsapp/disconnect', {}),
   billing: () => request('GET', '/api/billing'),
   tokenizeCard: async (gateway, card) => {
     const body = { ...card, callback_url: gateway.callback_url, metadata: gateway.metadata };

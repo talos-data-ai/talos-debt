@@ -276,7 +276,7 @@ await step('logging out ends the session: the pages ask to log in again', async 
 
 console.log('\nEvery page, both languages, both themes, desktop and phone');
 
-const PAGES = ['/', '/debtors', `/debtors/${DEBTOR.imran}`, '/approvals/payments', '/approvals/disputes', '/approvals/reminders', '/legal', '/notifications', '/import', '/settings/rules', '/settings/team', '/settings/templates', '/settings/billing'];
+const PAGES = ['/', '/debtors', `/debtors/${DEBTOR.imran}`, '/approvals/payments', '/approvals/disputes', '/approvals/reminders', '/legal', '/notifications', '/import', '/settings/rules', '/settings/team', '/settings/templates', '/settings/billing', '/settings/whatsapp'];
 for (const [lang, theme, width, height, mobile] of [
   ['en', 'light', 1366, 900, false],
   ['ar', 'dark', 1366, 900, false],
@@ -772,6 +772,26 @@ await step('sign up in Arabic: one plan only, the account and the terms, then se
   assert.equal(after.status, 'active');
   assert.ok(after.authorization.signed_at);
   assert.equal((await api('/api/me')).client.status, 'active');
+
+  // WhatsApp (0013): the company connects its own number through Meta's window (the pretend Meta here).
+  await page.getByRole('button', { name: new RegExp(t['welcome.step.whatsapp']) }).click();
+  const connectWa = page.getByRole('button', { name: t['wa.connect'] });
+  await connectWa.waitFor();
+  assert.equal(await connectWa.isDisabled(), true, 'a choice comes before Meta\'s window');
+  await page.getByRole('radio', { name: new RegExp(t['wa.api']) }).check();
+  await axe(page, 'whatsapp ar connect');
+  assert.deepEqual(await englishLeftInArabic(page), [], 'English left on the Arabic WhatsApp step');
+  await connectWa.click();
+  await page.getByText(t['wa.before']).waitFor();
+  await axe(page, 'whatsapp ar connected');
+  assert.deepEqual(await englishLeftInArabic(page), [], 'English left on the Arabic WhatsApp step once connected');
+  const wa = await api('/api/whatsapp');
+  assert.equal(wa.number.own, true);
+  assert.equal(wa.number.status, 'active');
+  assert.equal(wa.number.coexistence, false);
+  assert.ok(wa.templates.total > 0 && wa.templates.waiting === wa.templates.total, 'the templates went to WhatsApp for approval');
+  assert.ok(!JSON.stringify(wa).includes('fake-token'), 'the WhatsApp token never reaches the browser');
+  assert.equal((await api('/api/onboarding')).onboarding.steps.find((x) => x.key === 'whatsapp').done, true);
 
   // Billing (7.6): on the trial the owner adds a card. The card goes to the payment provider
   // (the API's development stand-in here), never to Talos's own routes.

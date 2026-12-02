@@ -40,6 +40,14 @@ const schema = z.object({
   // the verify token once when the webhook is set up.
   WHATSAPP_APP_SECRET: z.string().optional(),
   WHATSAPP_VERIFY_TOKEN: z.string().optional(),
+  // Each company connects its own number (Talos as a Meta Tech Provider, 0013).
+  // off: not offered. fake: a pretend Meta (tests and development). meta: the real one.
+  WHATSAPP_CONNECT: z.enum(['off', 'fake', 'meta']).default('off'),
+  // The Meta app (its secret is WHATSAPP_APP_SECRET) and its Embedded Signup configuration.
+  META_APP_ID: z.string().regex(/^[0-9]+$/, 'must be digits').optional(),
+  META_CONFIG_ID: z.string().regex(/^[0-9]+$/, 'must be digits').optional(),
+  // Seals each company's WhatsApp token: 32 bytes in base64 (openssl rand -base64 32). Secret manager only.
+  WHATSAPP_TOKEN_KEY: z.string().optional(),
 
   // The worker connection (member of talos_worker, sees all clients). Only used to
   // store raw webhooks and find which client a phone number belongs to.
@@ -203,6 +211,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   checkInvoicing(config);
   if (config.PAYMENT_DRIVER !== 'none' && !config.PRICING_FILE && !config.PRICING_JSON) {
     throw new Error('PRICING_FILE is required when payments are on (PAYMENT_DRIVER).');
+  }
+  if (config.WHATSAPP_CONNECT === 'fake' && config.NODE_ENV === 'production') {
+    throw new Error('WHATSAPP_CONNECT=fake is not allowed in production.');
+  }
+  if (config.WHATSAPP_CONNECT !== 'off' && !config.WHATSAPP_TOKEN_KEY) {
+    throw new Error('WHATSAPP_TOKEN_KEY is required when WHATSAPP_CONNECT is on (openssl rand -base64 32).');
+  }
+  if (config.WHATSAPP_TOKEN_KEY && Buffer.from(config.WHATSAPP_TOKEN_KEY, 'base64').length !== 32) {
+    throw new Error('WHATSAPP_TOKEN_KEY must be 32 bytes in base64 (openssl rand -base64 32).');
+  }
+  if (config.WHATSAPP_CONNECT === 'meta' && (!config.META_APP_ID || !config.META_CONFIG_ID || !config.WHATSAPP_APP_SECRET)) {
+    throw new Error('META_APP_ID, META_CONFIG_ID and WHATSAPP_APP_SECRET are required when WHATSAPP_CONNECT=meta.');
   }
   if (config.NODE_ENV === 'production' && config.WORKER_DATABASE_URL && !config.WHATSAPP_APP_SECRET) {
     throw new Error('WHATSAPP_APP_SECRET is required in production to check webhook signatures.');

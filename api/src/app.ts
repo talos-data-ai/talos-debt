@@ -31,6 +31,8 @@ import { createMailer, type Mailer } from './login/mailer.js';
 import { loginRoutes, type RateLimiter } from './login/routes.js';
 import { authenticate } from './login/session.js';
 import { MetaCloudSender, type WhatsAppSender } from './whatsapp/client.js';
+import { createMetaConnect, type MetaConnect } from './whatsapp/meta-connect.js';
+import { whatsappRoutes } from './routes/whatsapp.js';
 
 export interface AppDeps {
   /** WhatsApp sender; defaults to Meta when WHATSAPP_TOKEN is set. Tests pass a fake. */
@@ -61,6 +63,8 @@ export interface AppDeps {
   pricing?: Pricing | null;
   /** Tax invoices (7.8): ZATCA, or null to make invoices without sending them. Default from ZATCA_MODE. */
   zatca?: ZatcaClient | null;
+  /** Meta's calls when a company connects its own number. Default from WHATSAPP_CONNECT. */
+  metaConnect?: MetaConnect;
 }
 
 export function buildApp(config: Config, pool: pg.Pool, deps: AppDeps = {}): FastifyInstance {
@@ -71,8 +75,12 @@ export function buildApp(config: Config, pool: pg.Pool, deps: AppDeps = {}): Fas
 
   const whatsapp =
     deps.whatsapp ??
-    (config.WHATSAPP_TOKEN ? new MetaCloudSender(config.WHATSAPP_TOKEN, config.WHATSAPP_API_VERSION) : undefined);
+    // Talos's own token for its own number; numbers companies connect send with their own token.
+    (config.WHATSAPP_TOKEN || config.WHATSAPP_CONNECT === 'meta'
+      ? new MetaCloudSender(config.WHATSAPP_TOKEN ?? '', config.WHATSAPP_API_VERSION)
+      : undefined);
   const now = deps.now ?? (() => new Date());
+  const metaConnect = deps.metaConnect ?? createMetaConnect(config);
   const outbound = { pool, config, sender: whatsapp, now };
   const llm =
     deps.llm ??
@@ -135,6 +143,7 @@ export function buildApp(config: Config, pool: pg.Pool, deps: AppDeps = {}): Fas
     onboardingRoutes(api, { pool, storage });
     billingRoutes(api, billing);
     invoiceRoutes(api, { ...billing, pdf });
+    whatsappRoutes(api, { pool, config, meta: metaConnect, now });
   });
 
   // Meta's webhook: no user login; requests are checked by signature instead.
