@@ -563,13 +563,15 @@ function DetailsPanel({ inv }: { inv: Invoices }) {
     if (f.vat_number && !/^3\d{13}3$/.test(f.vat_number)) next.vat_number = t('billing.details.badVat');
     setErrors(next);
     if (Object.keys(next).length) return;
-    save.mutate(f, {
-      onSuccess: (r) => {
+    // mutateAsync, not mutate with callbacks: the panel can re-render or remount while the
+    // invoices refresh, and React Query drops per-call callbacks then (the toast went missing).
+    save
+      .mutateAsync(f)
+      .then((r) => {
         setEditing(false);
         toast(r.issued > 0 ? t('billing.details.savedIssued') : t('billing.details.saved'));
-      },
-      onError: (err) => setErrors({ form: errorText(err, t) }),
-    });
+      })
+      .catch((err: unknown) => setErrors({ form: errorText(err, t) }));
   };
 
   const address = [d.address_building, d.address_street, d.address_district, d.address_city].filter(Boolean).join(lang === 'ar' ? '، ' : ', ');
