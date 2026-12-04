@@ -40,11 +40,19 @@ export const FALLBACK_REPLY: Record<string, string> = {
   hi: 'आपके संदेश के लिए धन्यवाद। हमारी टीम का एक सदस्य जल्द ही आपसे संपर्क करेगा।',
 };
 
-/** Words that suggest a threat or contact with family/employer (rule 4). */
+/**
+ * Words that suggest a threat, pressure, contact with family or employer, or legal
+ * steps (rule 4). Legal steps stay in the dashboard and Najiz, never on WhatsApp:
+ * Meta's policy lists debt collection among what may not be done there (1.16e).
+ */
 const BANNED = [
   /\bjail\b/i, /\bprison\b/i, /\bpolice\b/i, /\barrest/i, /\bdeport/i, /\bfamily\b/i, /\brelatives?\b/i,
   /\bemployer\b/i, /\bshame\b/i,
+  /\bcourts?\b/i, /\blawsuits?\b/i, /\bsue\b/i, /\bnajiz\b/i, /\blegal (action|procedures?|steps?|proceedings)\b/i,
+  /\bpenalt(y|ies)\b/i, /\bblacklist/i,
   /سجن/, /شرطة/, /القبض/, /ترحيل/, /عائلت/, /أهلك/, /اهلك/, /أقاربك/, /فضيحة/,
+  /محكمة/, /المحاكم/, /ناجز/, /قضائي/, /دعوى/, /إجراءات نظامية/, /الإجراءات النظامية/, /إجراءات قانونية/, /الإجراءات القانونية/,
+  /غرامة/, /غرامات/,
 ];
 
 const ARABIC_INDIC = '٠١٢٣٤٥٦٧٨٩';

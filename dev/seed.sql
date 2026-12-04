@@ -137,25 +137,8 @@ INSERT INTO app.debts (id, client_id, debtor_id, instrument_id, ref_code, amount
 -- ---------------------------------------------------------------------
 -- Talos default WhatsApp templates (client_id null = shared by all clients)
 -- ---------------------------------------------------------------------
-INSERT INTO app.message_templates (id, client_id, purpose, language, meta_template_name, body, variables, approval_status) VALUES
- ('77777777-7777-4777-8777-000000000001', null, 'first_reminder', 'ar', 'debt_first_reminder',
-  'مرحباً {{1}}، نود تذكيركم بوجود مبلغ مستحق لصالح {{2}} بقيمة {{3}} ريال (المرجع {{4}}). للاستفسار أو السداد يرجى الرد على هذه الرسالة.',
-  '{debtor_name,client_name,amount,debt_ref}', 'draft'),
- ('77777777-7777-4777-8777-000000000002', null, 'first_reminder', 'en', 'debt_first_reminder',
-  'Hello {{1}}, this is a reminder that an amount of SAR {{3}} is due to {{2}} (reference {{4}}). Please reply to this message with any questions or to arrange payment.',
-  '{debtor_name,client_name,amount,debt_ref}', 'draft'),
- ('77777777-7777-4777-8777-000000000003', null, 'follow_up', 'ar', 'debt_follow_up',
-  'مرحباً {{1}}، لم نستلم بعد سداد المبلغ المستحق لصالح {{2}} بقيمة {{3}} ريال (المرجع {{4}}). يرجى السداد أو التواصل معنا بالرد على هذه الرسالة.',
-  '{debtor_name,client_name,amount,debt_ref}', 'draft'),
- ('77777777-7777-4777-8777-000000000004', null, 'follow_up', 'en', 'debt_follow_up',
-  'Hello {{1}}, we have not yet received payment of SAR {{3}} due to {{2}} (reference {{4}}). Please pay or reply to this message to contact us.',
-  '{debtor_name,client_name,amount,debt_ref}', 'draft'),
- ('77777777-7777-4777-8777-000000000005', null, 'payment_received', 'ar', 'debt_payment_received',
-  'شكراً {{1}}، تم استلام دفعة بقيمة {{2}} ريال للمرجع {{3}}. المبلغ المتبقي {{4}} ريال.',
-  '{debtor_name,amount_paid,debt_ref,amount_outstanding}', 'draft'),
- ('77777777-7777-4777-8777-000000000006', null, 'payment_received', 'en', 'debt_payment_received',
-  'Thank you {{1}}, we received a payment of SAR {{2}} for reference {{3}}. The remaining amount is SAR {{4}}.',
-  '{debtor_name,amount_paid,debt_ref,amount_outstanding}', 'draft');
+-- Message templates: Talos's own wording comes from migration 0014 (ids 77777777-...-0001 to 0010).
+
 
 -- ---------------------------------------------------------------------
 -- Message history

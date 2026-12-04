@@ -151,7 +151,7 @@ describe('sending a reminder', () => {
     expect(sender.sent[0]).toMatchObject({
       phoneNumberId: '1234567890',
       to: MY_PHONE,
-      templateName: 'debt_follow_up',
+      templateName: 'payment_follow_up',
       languageCode: 'ar',
       bodyParams: ['Imran Khan Demo', 'Al Nokhba Demo Delivery', '3450.00', 'DBT-2026-0001'],
     });
@@ -283,7 +283,7 @@ describe('Meta Cloud API client', () => {
     const res = await client.sendTemplate({
       phoneNumberId: '999',
       to: '+966511111111',
-      templateName: 'debt_follow_up',
+      templateName: 'payment_follow_up',
       languageCode: 'ar',
       bodyParams: ['Ali', '100.00'],
     });
@@ -296,7 +296,7 @@ describe('Meta Cloud API client', () => {
       to: '966511111111',
       type: 'template',
       template: {
-        name: 'debt_follow_up',
+        name: 'payment_follow_up',
         language: { code: 'ar' },
         components: [{ type: 'body', parameters: [{ type: 'text', text: 'Ali' }, { type: 'text', text: '100.00' }] }],
       },

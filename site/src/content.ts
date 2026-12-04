@@ -250,7 +250,7 @@ export const en: Copy = {
     lead: 'Talos speaks for your company, so it follows strict rules every time.',
     items: [
       { title: 'Never makes up an amount', text: 'Every amount, date and reference comes from your records, and every reply is checked before it is sent.' },
-      { title: 'Never contacts family or employers', text: 'It writes only to the debtor, never mentions other debtors, and never threatens. It only states that unpaid amounts may go to legal procedures.' },
+      { title: 'Never contacts family or employers', text: 'It writes only to the debtor, never mentions other debtors, and never threatens. Legal steps are never mentioned on WhatsApp: you decide them in your dashboard.' },
       { title: 'Only in your working hours', text: 'Messages go out on the days and hours you set. Nothing is sent at night.' },
       { title: 'Disputes stop reminders', text: 'If a debtor says the amount is wrong, Talos stops and hands it to your team. It does not argue.' },
       { title: 'Your money comes to you', text: 'Debtors pay your company directly. Talos never holds your money.' },
@@ -592,7 +592,7 @@ export const ar: Copy = {
     lead: 'تتحدث تالوس باسم شركتك، لذلك تلتزم بقواعد صارمة في كل مرة.',
     items: [
       { title: 'لا تخترع مبلغاً أبداً', text: 'كل مبلغ وتاريخ ومرجع يأتي من سجلاتك، ويُراجع كل رد قبل إرساله.' },
-      { title: 'لا تتواصل مع الأهل أو جهة العمل', text: 'تكتب للمدين وحده، ولا تذكر مدينين آخرين، ولا تهدد. تكتفي بذكر أن المبالغ غير المسددة قد تُحال إلى الإجراءات النظامية.' },
+      { title: 'لا تتواصل مع الأهل أو جهة العمل', text: 'تكتب للمدين وحده، ولا تذكر مدينين آخرين، ولا تهدد. ولا تذكر الإجراءات النظامية في واتساب أبدًا، فأنت من يقررها في لوحة التحكم.' },
       { title: 'في ساعات عملك فقط', text: 'تُرسل الرسائل في الأيام والساعات التي تحددها. لا يُرسل شيء في الليل.' },
       { title: 'الاعتراض يوقف التذكيرات', text: 'إذا قال المدين إن المبلغ غير صحيح، تتوقف تالوس وتحيل الأمر إلى فريقك. لا تجادل.' },
       { title: 'مالك يصل إليك', text: 'يدفع المدينون لشركتك مباشرة. لا تحتفظ تالوس بأموالك أبداً.' },

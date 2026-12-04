@@ -282,7 +282,7 @@ function whatsappNow(): WhatsAppConnection {
       st === 'connected'
         ? { total: 12, approved: 12, waiting: 0, refused: [] }
         : st === 'refused'
-          ? { total: 12, approved: 10, waiting: 1, refused: [{ name: 'debt_final_notice', language: 'en', reason: 'INCORRECT_CATEGORY' }] }
+          ? { total: 12, approved: 10, waiting: 1, refused: [{ name: 'payment_last_reminder', language: 'en', reason: 'INCORRECT_CATEGORY' }] }
           : { total: 12, approved: 0, waiting: 12, refused: [] },
   };
 }

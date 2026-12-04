@@ -163,7 +163,7 @@ describe('the Graph calls', () => {
     });
     await g.subscribeApp('33', 'BUSINESS');
     await g.register('22', '123456', 'BUSINESS');
-    const t: TemplateRequest = { name: 'debt_first_reminder', language: 'ar', category: 'UTILITY', body: 'Hi {{1}}', example: ['Ahmed'] };
+    const t: TemplateRequest = { name: 'payment_reminder', language: 'ar', category: 'UTILITY', body: 'Hi {{1}}', example: ['Ahmed'] };
     expect(await g.createTemplate('33', 'BUSINESS', t)).toEqual({ id: '555', status: 'PENDING' });
 
     expect(seen[0]!.url).toBe('https://graph.facebook.com/v21.0/oauth/access_token?client_id=1111&client_secret=app-secret&code=CODE');
@@ -172,7 +172,7 @@ describe('the Graph calls', () => {
     expect(seen[2]).toMatchObject({ method: 'POST', url: 'https://graph.facebook.com/v21.0/33/subscribed_apps' });
     expect(seen[3]).toMatchObject({ method: 'POST', url: 'https://graph.facebook.com/v21.0/22/register', body: { messaging_product: 'whatsapp', pin: '123456' } });
     expect(seen[4]!.body).toEqual({
-      name: 'debt_first_reminder', language: 'ar', category: 'UTILITY',
+      name: 'payment_reminder', language: 'ar', category: 'UTILITY',
       components: [{ type: 'BODY', text: 'Hi {{1}}', example: { body_text: [['Ahmed']] } }],
     });
   });
@@ -252,9 +252,9 @@ describe('connecting a number', () => {
     const v = res.json();
     expect(v.number).toMatchObject({ own: true, status: 'active', name_status: 'pending', coexistence: false });
     expect(v.number.display_phone).toMatch(/^\+9665/);
-    expect(v.templates).toMatchObject({ total: 6, approved: 0, waiting: 6, refused: [] });
+    expect(v.templates).toMatchObject({ total: 8, approved: 0, waiting: 8, refused: [] });
 
-    expect(meta.calls.map((c) => c.op)).toEqual(['exchangeCode', 'numberInfo', 'subscribeApp', 'register', ...Array(6).fill('createTemplate')]);
+    expect(meta.calls.map((c) => c.op)).toEqual(['exchangeCode', 'numberInfo', 'subscribeApp', 'register', ...Array(8).fill('createTemplate')]);
     const reg = meta.calls.find((c) => c.op === 'register')!;
     expect(reg.args[1]).toMatch(/^[0-9]{6}$/);
     expect(reg.args[2]).toBe('fake-token-code-1');
@@ -294,16 +294,16 @@ describe('sending from the company\'s own number', () => {
   });
 
   it('Meta approves a template (webhook); the reminder goes out with the company\'s number and token', async () => {
-    const t = (await admin.query(`SELECT meta_template_id FROM app.message_templates WHERE client_id = $1 AND meta_template_name = 'debt_first_reminder' AND language = 'ar'`, [CLIENT])).rows[0];
-    const ev = { event: 'APPROVED', message_template_id: t.meta_template_id, message_template_name: 'debt_first_reminder', message_template_language: 'ar', reason: 'NONE' };
+    const t = (await admin.query(`SELECT meta_template_id FROM app.message_templates WHERE client_id = $1 AND meta_template_name = 'payment_reminder' AND language = 'ar'`, [CLIENT])).rows[0];
+    const ev = { event: 'APPROVED', message_template_id: t.meta_template_id, message_template_name: 'payment_reminder', message_template_language: 'ar', reason: 'NONE' };
     expect((await hook(change(WABA, 'message_template_status_update', ev))).json()).toEqual({ received: 1 });
     expect((await hook(change(WABA, 'message_template_status_update', ev))).json()).toEqual({ received: 0 }); // Meta's retry
-    expect((await get()).json().templates).toMatchObject({ approved: 1, waiting: 5 });
+    expect((await get()).json().templates).toMatchObject({ approved: 1, waiting: 7 });
 
     const res = await sendReminder();
     expect(res.statusCode).toBe(200);
     const sent = sender.templates.at(-1)!;
-    expect(sent).toMatchObject({ phoneNumberId: PHONE_ID, accessToken: 'fake-token-code-1', templateName: 'debt_first_reminder', to: MY_PHONE });
+    expect(sent).toMatchObject({ phoneNumberId: PHONE_ID, accessToken: 'fake-token-code-1', templateName: 'payment_reminder', to: MY_PHONE });
   });
 
   it('a reply to the company\'s number belongs to that company, and is answered with its token', async () => {
@@ -336,11 +336,11 @@ describe('sending from the company\'s own number', () => {
 
 describe('Meta\'s webhooks about the account', () => {
   it('a refused template is shown with Meta\'s reason, and staff are told', async () => {
-    const t = (await admin.query(`SELECT meta_template_id FROM app.message_templates WHERE client_id = $1 AND meta_template_name = 'debt_follow_up' AND language = 'en'`, [CLIENT])).rows[0];
+    const t = (await admin.query(`SELECT meta_template_id FROM app.message_templates WHERE client_id = $1 AND meta_template_name = 'payment_follow_up' AND language = 'en'`, [CLIENT])).rows[0];
     await hook(change(WABA, 'message_template_status_update', { event: 'REJECTED', message_template_id: t.meta_template_id, reason: 'INCORRECT_CATEGORY' }));
-    expect((await get()).json().templates.refused).toEqual([{ name: 'debt_follow_up', language: 'en', reason: 'INCORRECT_CATEGORY' }]);
+    expect((await get()).json().templates.refused).toEqual([{ name: 'payment_follow_up', language: 'en', reason: 'INCORRECT_CATEGORY' }]);
     const n = (await admin.query(`SELECT data FROM app.notifications WHERE client_id = $1 AND data->>'event' = 'template_refused'`, [CLIENT])).rows[0];
-    expect(n.data).toMatchObject({ name: 'debt_follow_up', language: 'en', status: 'rejected', reason: 'INCORRECT_CATEGORY' });
+    expect(n.data).toMatchObject({ name: 'payment_follow_up', language: 'en', status: 'rejected', reason: 'INCORRECT_CATEGORY' });
   });
 
   it('display name and quality updates', async () => {
