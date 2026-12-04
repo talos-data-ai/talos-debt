@@ -26,6 +26,25 @@ export interface TemplateResult {
   status: 'PENDING' | 'APPROVED' | 'REJECTED' | string;
 }
 
+/**
+ * The rules Meta checks on a template body before it even reviews it. A body
+ * that breaks one is refused at once (Meta's error 2388299 and its kin), so
+ * Talos's own templates are tested against these, and the pretend Meta refuses
+ * the same bodies the real one does.
+ */
+export function templateBodyProblem(body: string): string | undefined {
+  const text = body.trim();
+  const vars = [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+  const numbers = [...new Set(vars)].sort((a, b) => a - b);
+  if (numbers.some((n, i) => n !== i + 1)) return 'Variables must be numbered {{1}}, {{2}}, ... in order, with no gaps.';
+  // Punctuation after the last variable still counts as the end ("SAR {{4}}." is refused).
+  if (/^\{\{\d+\}\}/.test(text) || /\{\{\d+\}\}[\s.,!?:;\u060C\u061B\u061F]*$/.test(text)) {
+    return "Variables can't be at the start or end of the template.";
+  }
+  if (/\{\{\d+\}\}[\s.,:;\u060C]*\{\{\d+\}\}/.test(text)) return 'Two variables cannot sit next to each other.';
+  return undefined;
+}
+
 export interface MetaConnect {
   readonly name: 'meta' | 'fake';
   /** Embedded Signup's code for the company's business token. */
@@ -193,6 +212,8 @@ export class FakeMetaConnect implements MetaConnect {
 
   async createTemplate(wabaId: string, token: string, t: TemplateRequest): Promise<TemplateResult> {
     this.calls.push({ op: 'createTemplate', args: [wabaId, token, t] });
+    const problem = templateBodyProblem(t.body);
+    if (problem) throw new MetaError('2388299', 'Invalid parameter', problem);
     this.templates += 1;
     return { id: `fake-template-${wabaId}-${this.templates}`, status: 'PENDING' };
   }

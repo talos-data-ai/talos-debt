@@ -13,7 +13,7 @@ import { loadConfig } from '../src/config.js';
 import { createPool } from '../src/db.js';
 import type { Mail, Mailer } from '../src/login/mailer.js';
 import type { SendResult, TemplateMessage, TextMessage, WhatsAppSender } from '../src/whatsapp/client.js';
-import { FakeMetaConnect, GraphMetaConnect, type TemplateRequest } from '../src/whatsapp/meta-connect.js';
+import { FakeMetaConnect, GraphMetaConnect, templateBodyProblem, type TemplateRequest } from '../src/whatsapp/meta-connect.js';
 import { TokenSeal } from '../src/whatsapp/seal.js';
 import { ADMIN_URL, API_URL, CLIENT, OTHER_CLIENT, OTHER_USER, OWNER, STAFF, VIEWER, as } from './helpers.js';
 
@@ -181,6 +181,24 @@ describe('the Graph calls', () => {
     const fake = (async () =>
       new Response(JSON.stringify({ error: { code: 100, error_subcode: 33, message: 'bad', error_user_msg: 'Try again' } }), { status: 400 })) as unknown as typeof fetch;
     await expect(new GraphMetaConnect('1', 's', 'v21.0', fake).exchangeCode('x')).rejects.toMatchObject({ code: 'meta_100_33', userMessage: 'Try again' });
+  });
+});
+
+describe('Meta\'s rules for a template\'s text', () => {
+  it('refuses a variable at the start or the end (even before a full stop), gaps and two variables side by side', () => {
+    expect(templateBodyProblem('The remaining amount is SAR {{1}}.')).toMatch(/start or end/);
+    expect(templateBodyProblem('المبلغ المتبقي {{1}}')).toMatch(/start or end/);
+    expect(templateBodyProblem('{{1}}, hello')).toMatch(/start or end/);
+    expect(templateBodyProblem('Hello {{1}}, from {{3}} today.')).toMatch(/numbered/);
+    expect(templateBodyProblem('Hello {{1}} {{2}} today.')).toMatch(/next to each other/);
+    expect(templateBodyProblem('Hello {{1}}, the amount is SAR {{2}} for you.')).toBeUndefined();
+  });
+
+  it('every one of Talos\'s templates passes, in every language', async () => {
+    const rows = (await admin.query(`SELECT meta_template_name, language, body FROM app.message_templates WHERE client_id IS NULL`)).rows;
+    expect(rows.length).toBeGreaterThanOrEqual(10);
+    const problems = rows.map((r) => [r.meta_template_name, r.language, templateBodyProblem(r.body)]).filter((p) => p[2]);
+    expect(problems).toEqual([]);
   });
 });
 
