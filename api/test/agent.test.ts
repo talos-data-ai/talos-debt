@@ -180,6 +180,20 @@ describe('reply checks', () => {
 
   it('rejects threats and mentions of family or police', () => {
     expect(checkReply('We will call the police.', facts)).toEqual({ ok: false, reason: 'banned_wording' });
+    // Legal steps stay off WhatsApp (Meta's policy, 1.16e), in English and Arabic.
+    for (const reply of [
+      'Unpaid amounts may be referred for legal procedures.',
+      'We will take this to court.',
+      'Your request will be filed on Najiz.',
+      'A late penalty applies.',
+      'سيتم رفع دعوى عليك.',
+      'قد يُحال المبلغ إلى المحكمة.',
+      'سنتخذ الإجراءات النظامية.',
+      'تطبق غرامة تأخير.',
+    ]) {
+      expect(checkReply(reply, facts)).toEqual({ ok: false, reason: 'banned_wording' });
+    }
+    expect(checkReply('A team member will follow up with you soon.', facts)).toEqual({ ok: true });
     expect(checkReply('سنتواصل مع عائلتك', facts).ok).toBe(false);
     expect(checkReply('قد تتعرض للسجن', facts).ok).toBe(false);
   });

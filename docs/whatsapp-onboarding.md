@@ -28,10 +28,28 @@ What is built (branch `sal/whatsapp-tech-provider`), tested with a pretend Meta 
 
 Meta's WhatsApp Business Messaging Policy (section 4) lists "Payday loans, paycheck advances, peer-to-peer lending, debt collection, and bail bonds" among what may not be done on WhatsApp, whatever licenses a business holds. 360dialog (3 December 2026) said reminders about upcoming or due payments, tied to one invoice or transaction, with no pressure or penalty wording, are fine as utility templates; collecting overdue debts is not, and Meta may restrict accounts used for it. This holds with or without a partner.
 
-What this means for Talos, until Sal decides otherwise:
-- Each company sends from its own number, in its own name, only to people who owe that company (never a collection agency look).
-- Templates are factual and tied to one record: amount, due date, reference. No pressure, no penalties, no mention of legal steps in WhatsApp messages (agent rule 4 allows a factual mention today; Sal to decide whether WhatsApp drops it, with legal steps kept to Najiz and the dashboard).
-- The App Review description says what Talos really does, in these terms. Do not record the App Review videos or submit until Sal has decided the wording.
+### The wording rules (decided 4 December 2026, step 1.16e)
+
+Sal asked Claude to decide these; Sal reviews them later.
+
+1. **Each company sends from its own number, in its own name, only to people who owe that company.** Never a collection agency look, never one number for many companies in production.
+2. **Every template is the company's own factual payment reminder** (Meta category utility), tied to one record: the company's name, the amount, the reference. Template names say "payment", never "debt" (`payment_reminder`, `payment_follow_up`, `payment_last_reminder`, `payment_received`).
+3. **No pressure:** no penalties or fines, no deadlines the company did not agree, no "final warning", no shame, nothing about family, employers or police.
+4. **No legal steps on WhatsApp at all,** not in templates and not in the AI's replies: no courts, Najiz, lawsuits or "legal procedures". Legal steps stay in the dashboard and on Najiz, where the company decides them. The last WhatsApp reminder says only that it is the last reminder by WhatsApp. If a debtor asks about legal steps or refuses to pay, the AI says a team member will follow up and hands the conversation to a person. `checkReply` refuses any reply with those words (`api/src/agent/decision.ts`).
+5. **Always a way to answer:** every message invites a receipt, a payment date, or "the amount is not right" (which opens a dispute and stops the reminders).
+6. **Languages:** Arabic and English now (migration `0014_default_templates.sql`). Urdu, Bengali and Hindi only after a native speaker checks them; until then those debtors get Arabic, then English.
+
+### The text for Meta's App Review
+
+Use this, word for word or close to it, when asking for advanced access (Part 1, step 6):
+
+> **What Talos is:** Talos is a software platform for businesses in Saudi Arabia (logistics and delivery companies first) to follow up on amounts their own customers, couriers and workers owe them, such as unpaid invoices, advances and balances after a settlement.
+>
+> **whatsapp_business_management:** each business connects its own WhatsApp Business account to Talos through Embedded Signup. Talos registers the business's number, subscribes to its webhooks, and creates the business's message templates in its own account: factual utility reminders, each about one specific amount and reference, in Arabic and English.
+>
+> **whatsapp_business_messaging:** Talos sends those approved templates from the business's own number, in the business's own name, only to people who owe that business, only within the business's working hours, and replies within the 24-hour window to their questions using only that business's records. A person who says the amount is wrong, or asks to stop, is taken off the reminders at once and passed to the business's staff. Talos does not buy debts, does not message anyone other than the person concerned, and never mentions legal action on WhatsApp.
+
+The product's public name is "Talos Debt Collection" (the website). Meta's reviewers may read it there. If review is refused because of the name, the honest fix is the product's name and description, not hiding it.
 
 ## Part 1: What Sal does in Meta (step by step)
 

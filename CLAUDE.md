@@ -55,6 +55,7 @@ The migrations, in order. Each one is applied once and never edited after it has
 | `0011_subscription_payments.sql` | Subscription payments: `billing_cards` (a token from the provider, card type, last four digits, expiry; one active per company), `billing_charges` (one row per try; its id is the provider's idempotency key; one in progress per company), the paid period, cancelling and the notices on `clients`, `cancelled` billing state, `app.free_until()` (founding members' free month), and a trigger so only the system changes billing details | Sal, **waiting for Karam's review** |
 | `0012_invoices.sql` | Talos's tax invoices (7.8): the client's national address on `clients` and a VAT number check; `app.invoice_chain` (the last counter and hash, one chain for all clients, reached only through `app.invoice_chain_next()` and `app.invoice_chain_save()`); `app.invoices` (invoices and credit notes: XML, hash, ZATCA's answer; what was issued never changes, nothing is deleted, only the system writes; one invoice per paid charge) | Sal, **waiting for Karam's review** |
 | `0013_whatsapp_connect.sql` | Each company's own WhatsApp number (Talos as a Meta Tech Provider): `sender_numbers` per company (`client_id`, display name review, Business app kept, RLS), `app.sender_secrets` (the company's sealed token and PIN, never readable by the API role) reached only through `app.save_whatsapp_number()`, `app.whatsapp_secret()` and `app.disconnect_whatsapp()`; Meta's id and refusal reason on templates, purpose `nafath_code`; `whatsapp_not_connected` in `app.client_messaging_block()`; `app.whatsapp_signup_stops` (where a company stopped in Meta's window, added only) | Sal, **waiting for Karam's review** |
+| `0014_default_templates.sql` | Talos's own message templates in Arabic and English (first reminder, follow-up, last reminder, payment received, and the Nafath number to owners), worded for Meta's rules (1.16e); before, they existed only in the development seed | Sal, **waiting for Karam's review** |
 
 Other files in `/db`: `db/roles/login_roles.sql` and `db/roles/check_login_roles.sql` (login roles for development and production, see "Setting up a new database"), written by Sal and reviewed by Karam.
 
@@ -144,8 +145,8 @@ Other files in `/db`: `db/roles/login_roles.sql` and `db/roles/check_login_roles
 - `WHATSAPP_CONNECT`: `off`, `fake` (`FakeMetaConnect`, development and tests, refused in production) or `meta` (needs `META_APP_ID`, `META_CONFIG_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_TOKEN_KEY`). Tests never call Meta. Talos's shared test number stays for development and the pilot (`is_shared`); `WHATSAPP_TOKEN` is only for Talos's own number.
 - **Connecting is made short (1.16d):** Meta's window is filled in with what Talos knows (`prefill` in `GET /api/whatsapp`, owners and admins only; `prefillSetup` adds the typed number and website), a guide shows each step of the window, a window closed early is kept (`POST /api/whatsapp/stops`, `app.whatsapp_signup_stops`), shows help for that step and emails Talos's team (`CONTACT_INBOX`, once per company every 30 minutes), and "Book a setup call" opens Talos's WhatsApp (`SUPPORT_WHATSAPP`).
 - **Plan (Sal, 4 December 2026):** no partner for the pilot (each client signs in with a Facebook account and adds its own card in Meta); look again at a Solution Partner (360dialog's QR sign-up) at 20 to 30 clients.
-- **Meta's rule:** its policy lists debt collection among what may not be done on WhatsApp. Messages are the creditor's own factual reminders, each tied to one record, with no pressure; see `docs/whatsapp-onboarding.md` before writing templates or the App Review text.
-- **Screens:** Settings, then WhatsApp, and the WhatsApp step in setup (`web/src/pages/WhatsApp.tsx`, designs waiting for Sal's approval).
+- **Meta's rule and the wording (1.16e, decided 4 December 2026):** Meta's policy lists debt collection among what may not be done on WhatsApp. Messages are the company's own factual payment reminders, each tied to one record, with no pressure and no legal steps (agent rule 4); template names say "payment", never "debt". Talos's templates are in migration 0014; the rules and the App Review text are in `docs/whatsapp-onboarding.md`.
+- **Screens:** Settings, then WhatsApp, and the WhatsApp step in setup (`web/src/pages/WhatsApp.tsx`, designs approved by Sal, 4 December 2026).
 
 ### Scheduler (Phase 2)
 
@@ -187,7 +188,7 @@ Other files in `/db`: `db/roles/login_roles.sql` and `db/roles/check_login_roles
 - After filing: the case becomes `submitted` with its number, the debt `in_legal`, a `najiz_filing` event is added, a picture of Najiz's confirmation is saved as a `najiz_receipt` document, and the client gets a `najiz_filed` notification.
 - Tests run the real robot in a real Chromium against a fake Najiz (`api/test/fake-najiz.ts`) with the same pages and words. Change the fake together with `WORDS`. Tests never open the real Najiz.
 - **Status checks (5.5):** `POST /api/najiz/checks` (all open requests, or `debt_ids`) starts a `status_check` run: one sign-in and one Nafath approval, then the robot searches each request number in the execution list and reads its status and circuit. The case keeps the status exactly as Najiz writes it, with `najiz_status_checked_at`; a status that changed adds a `najiz_check` event and a `najiz_status` notification. Talos never changes the case's own status from a check. The dashboard explains "قيد المعالجة" and "قيد التنفيذ" in plain words (`web/src/lib/najiz.ts`) and shows any other status as Najiz writes it (Sal, 11 November 2026). A request Najiz cannot find stops the round.
-- The Nafath number is not sent to the owner on WhatsApp yet: that needs a template approved by Meta (step 1.10). The dashboard asks staff to tell the owner instead.
+- The Nafath number is not sent to the owner on WhatsApp yet: the template is written (`talos_nafath_number`, 0014) but needs Meta's approval and Talos's own number (1.10c). The dashboard asks staff to tell the owner instead.
 
 ### Website (Phase 7, `/site`)
 
@@ -219,7 +220,7 @@ Other files in `/db`: `db/roles/login_roles.sql` and `db/roles/check_login_roles
 1. **The AI never decides an amount.** Amounts, dates and references come from the database and are passed into the prompt. Validate every AI reply: any amount it mentions must match the record.
 2. Answer only from the debtor's own records and the client's documents. If unsure, say a staff member will follow up, and flag it for a human.
 3. A debtor saying the amount is wrong creates a dispute (which stops reminders). Do not argue.
-4. No threats beyond stating, factually, that unpaid amounts may be referred for legal procedures. Never contact family or employers. Never mention other debtors.
+4. No threats and no pressure. **Never mention legal steps on WhatsApp** (courts, Najiz, lawsuits, legal procedures), nor penalties or fines (1.16e, Meta's policy lists debt collection among what may not be done on WhatsApp): legal steps stay in the dashboard and on Najiz. If a debtor asks about them or refuses to pay, a person follows up. Never contact family or employers. Never mention other debtors.
 5. Messages only inside the client's working hours and days (`app.follow_up_rules`).
 6. WhatsApp 24-hour rule: free-form replies only within 24 hours of the debtor's last message; otherwise use an approved template.
 7. Store every inbound webhook in `app.webhook_events` first (unique event id), then process. Meta retries, so processing must be safe to repeat.
@@ -250,10 +251,10 @@ This is the full list of steps to build the product. Finished steps are ticked a
 
 Owner: **S** = Sal (API, worker, web, AI), **K** = Karam (database, infrastructure, accounts), **S+K** = together.
 
-### Where things stand (last updated 3 December 2026)
+### Where things stand (last updated 4 December 2026)
 
 - Merged: the database, the back end API, WhatsApp reminders out, and the WhatsApp agent that reads replies and answers them.
-- **Meta verified the Talos business (2 December 2026).** Talos is becoming a Meta **Tech Provider**, so each client company connects its own WhatsApp number and debtors get reminders from the company's own number and name (1.16). The connect flow is built and tested with a pretend Meta (migration `0013_whatsapp_connect.sql` waits for Karam's review). Sal's steps in Meta (app settings, the two App Review videos, advanced access) are in `docs/whatsapp-onboarding.md` (1.16b). Decided (Sal, 4 December 2026): no partner for the pilot, each client adds its own card in Meta; a Solution Partner is looked at again at 20 to 30 clients (1.16c). Connecting is made short: Meta's window filled in, a guide, help where it stopped and a setup call (1.16d). **Open:** Meta's policy lists debt collection among what may not be done on WhatsApp; the message wording and the App Review text wait for Sal's decision (see `docs/whatsapp-onboarding.md`).
+- **Meta verified the Talos business (2 December 2026).** Talos is becoming a Meta **Tech Provider**, so each client company connects its own WhatsApp number and debtors get reminders from the company's own number and name (1.16). The connect flow is built and tested with a pretend Meta (migration `0013_whatsapp_connect.sql` waits for Karam's review). Sal's steps in Meta (app settings, the two App Review videos, advanced access) are in `docs/whatsapp-onboarding.md` (1.16b). Decided (Sal, 4 December 2026): no partner for the pilot, each client adds its own card in Meta; a Solution Partner is looked at again at 20 to 30 clients (1.16c). Connecting is made short: Meta's window filled in, a guide, help where it stopped and a setup call (1.16d). Meta's policy lists debt collection among what may not be done on WhatsApp, so the wording was decided (1.16e): the company's own factual payment reminders, no legal steps on WhatsApp; Talos's Arabic and English templates are in migration `0014_default_templates.sql` (Karam's review), and the App Review text is ready. Next: Sal's steps in Meta (1.16b).
 - Phase 2 (the scheduler) is built: automatic reminders (or staff-approved ones), promise checks, the legal-ready step and a daily summary. Tested with a fake WhatsApp sender only. Its migration `0005_scheduler.sql` is in Karam's area and waits for his review.
 - Phase 3 (getting data in) is built on the API side: manual entry, Excel import with a check report, document upload and the enforceability summary. The screens for them come in Phase 4. Files are stored locally in development; the Dammam bucket is set up with step 6.1 (3.3b).
 - Not tested with the real services yet: everything Meta and Gemini related is tested with fakes only. The first real run is step 1.9.
@@ -265,7 +266,6 @@ Owner: **S** = Sal (API, worker, web, AI), **K** = Karam (database, infrastructu
 - Planned but not started: the usability check with a pilot client (4.0c). The dashboard already has a Legal page listing debts ready for legal, where Phase 5 adds the filing.
 - For Karam: the document upload (`api/src/storage/documents.ts` `DOC_TYPES` and `CLIENT_DOC_TYPES` in `routes/documents.ts`) does not take the new types `partners_decision` and `najiz_receipt` from migration 0008 yet. Partners' decisions are optional on Najiz, so this blocks nothing today; the receipt is needed for 5.4.
 - For Karam: the Excel import cannot read a workbook whose cell comments were saved by some tools (openpyxl, found by the end-to-end run); files saved by Excel are fine. `exceljs` fails on them in `api/src/import/parse.ts`.
-- Open decision: the WhatsApp wording within Meta's rules (1.16e), before templates (1.10) and App Review (1.16b).
 - Open decision: should the agent reply outside working hours (`AGENT_REPLY_OUTSIDE_HOURS`)? Today the reply is held and staff are alerted.
 
 ### Pick up here
@@ -309,7 +309,9 @@ Run these in order, as the admin account the provider gives you (it does not nee
 - [x] ~~1.7 Log every AI call in `ai.agent_runs` (S)~~
 - [x] ~~1.8 Tests with a fake AI and a fake WhatsApp sender, fresh database per test file (S)~~ (`api/test/`)
 - [ ] 1.9 First real end-to-end test: Gemini key, public tunnel, webhook set in Meta, reminder to Sal's phone and a reply back (S)
-- [ ] 1.10 Write the real reminder templates (Arabic, English, Urdu, Bengali, Hindi) for Meta's approval. They are submitted to each client company's own WhatsApp account automatically when it connects (1.16). Also a template on Talos's own number that sends the Nafath number to the client's owner (5.4, purpose `nafath_code`) (S)
+- [x] ~~1.10 The real templates in Arabic and English, for Meta's approval: first reminder, follow-up, last reminder, payment received, and the Nafath number to owners (5.4). They are submitted to each client company's own WhatsApp account automatically when it connects (1.16) (S, migration 0014 for K to review)~~ (`db/migrations/0014_default_templates.sql`)
+- [ ] 1.10b Urdu, Bengali and Hindi templates, checked by a native speaker of each, as a new migration (S)
+- [ ] 1.10c Send the Nafath number to the owner on WhatsApp from Talos's own number (template `talos_nafath_number`, once Meta approves it and Talos's number exists, 6.6) (S)
 - [ ] 1.11 Send held replies: replies held outside working hours go out when hours start, or staff send them from the dashboard (S)
 - [ ] 1.12 Retry job for webhook events that failed or were never processed (S)
 - [ ] 1.13 Receipts: download the image from Meta, store it securely, let the AI read amount, date and bank, create a payment `pending_approval` for staff (S, storage from K)
@@ -319,7 +321,7 @@ Run these in order, as the admin account the provider gives you (it does not nee
 - [ ] 1.16b Become a Tech Provider in Meta: app icon, privacy policy and category, Tech Provider onboarding, the Embedded Signup configuration, the webhook fields, two App Review videos, advanced access to `whatsapp_business_messaging` and `whatsapp_business_management`, access verification. Every step is in `docs/whatsapp-onboarding.md` (S; the webhook and privacy policy addresses need hosting, 6.4 and 7.1b)
 - [ ] 1.16c At 20 to 30 clients, look again at a Solution Partner (360dialog: QR sign-up with no Facebook account, Meta paid by the partner; or Twilio or Telnyx per message). Then the partner solution in Meta and a privacy policy line naming the partner (lawyer first). For the pilot: no partner, each client adds its own card in Meta (Sal, 4 December 2026) (S)
 - [x] ~~1.16d Make connecting short: Meta's window filled in with what Talos knows, a guide for each step, help where the window stopped with an email to Talos's team, and a "Book a setup call" button (S)~~ (`web/src/pages/WhatsApp.tsx`, `web/src/lib/embeddedSignup.ts`, `POST /api/whatsapp/stops`)
-- [ ] 1.16e Decide the WhatsApp wording within Meta's rules (debt collection is on Meta's list): factual reminders tied to one record, whether legal steps are mentioned in WhatsApp at all, then the App Review text (S)
+- [x] ~~1.16e Decide the WhatsApp wording within Meta's rules (debt collection is on Meta's list): factual reminders tied to one record, no legal steps on WhatsApp, the App Review text (decided by Claude at Sal's request, 4 December 2026; Sal to review)~~ (`docs/whatsapp-onboarding.md`, agent rule 4, `api/src/agent/decision.ts`)
 
 ### Phase 2: Scheduler (`api/src/scheduler`)
 

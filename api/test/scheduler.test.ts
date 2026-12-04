@@ -222,7 +222,21 @@ describe('automatic reminders (2.1, 2.2)', () => {
       ['send_reminder', 'done'],
       ['mark_legal_ready', 'pending'],
     ]);
-    // No final_notice template in the seed: the follow-up template was used.
+    const lastUsed = async (debt: string) =>
+      (
+        await q<{ purpose: string }>(
+          `SELECT mt.purpose FROM app.messages m JOIN app.message_templates mt ON mt.id = m.template_id
+            WHERE m.debt_id = $1 AND m.direction = 'outbound' ORDER BY m.created_at DESC LIMIT 1`,
+          [debt],
+        )
+      )[0]!.purpose;
+    expect(await lastUsed(IMRAN_DEBT)).toBe('final_notice');
+  });
+
+  it('without a final notice template, the last reminder uses the follow-up', async () => {
+    await autoSend(true);
+    await q(`DELETE FROM app.message_templates WHERE purpose = 'final_notice'`);
+    await makeScheduler().tick({ plan: false });
     const used = await q<{ purpose: string }>(
       `SELECT mt.purpose FROM app.messages m JOIN app.message_templates mt ON mt.id = m.template_id
         WHERE m.debt_id = $1 AND m.direction = 'outbound' ORDER BY m.created_at DESC LIMIT 1`,
