@@ -23,7 +23,7 @@ Record **video 2 first**: it creates Talos's reminder template, and video 1 send
 $token = [System.Net.NetworkCredential]::new('', (Read-Host 'Temporary token' -AsSecureString)).Password
 $waba  = 'PASTE THE WHATSAPP BUSINESS ACCOUNT ID'
 $phone = 'PASTE THE PHONE NUMBER ID'
-$api   = 'https://graph.facebook.com/v21.0'
+$api   = 'https://graph.facebook.com/v25.0'
 $headers = @{ Authorization = "Bearer $token" }
 ```
 
@@ -35,7 +35,7 @@ The token is typed with stars and never shows on screen, so you can record this 
 read -s -p 'Temporary token: ' TOKEN; echo
 WABA='PASTE THE WHATSAPP BUSINESS ACCOUNT ID'
 PHONE='PASTE THE PHONE NUMBER ID'
-API='https://graph.facebook.com/v21.0'
+API='https://graph.facebook.com/v25.0'
 ```
 
 ## Video 2: `whatsapp_business_management` (creating a message template)
