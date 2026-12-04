@@ -7,7 +7,7 @@ import type {
   OnboardingInput,
   SignUpInput,
   Billing, BillingGateway, CardInput, CardResult, InvoiceDetailsInput, Invoices,
-  WhatsAppConnection, WhatsAppSignup,
+  WhatsAppConnection, WhatsAppSignup, WhatsAppStop,
 } from './types';
 
 export interface DebtQuery {
@@ -111,6 +111,8 @@ export interface DataSource {
   connectWhatsApp(input: WhatsAppSignup): Promise<WhatsAppConnection>;
   retryWhatsApp(): Promise<WhatsAppConnection>;
   disconnectWhatsApp(): Promise<WhatsAppConnection>;
+  /** Where Meta's window stopped: help for that step here, and a call from Talos's team. */
+  recordWhatsAppStop(stop: WhatsAppStop): Promise<void>;
 
   // Legal and Najiz (Phase 5)
   legal(): Promise<LegalRow[]>;

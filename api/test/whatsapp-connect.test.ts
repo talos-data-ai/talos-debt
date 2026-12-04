@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { createPool } from '../src/db.js';
+import type { Mail, Mailer } from '../src/login/mailer.js';
 import type { SendResult, TemplateMessage, TextMessage, WhatsAppSender } from '../src/whatsapp/client.js';
 import { FakeMetaConnect, GraphMetaConnect, type TemplateRequest } from '../src/whatsapp/meta-connect.js';
 import { TokenSeal } from '../src/whatsapp/seal.js';
@@ -39,12 +40,21 @@ class FakeSender implements WhatsAppSender {
   }
 }
 
+class FakeMailer implements Mailer {
+  sent: Mail[] = [];
+  async send(mail: Mail) {
+    this.sent.push(mail);
+  }
+}
+
 let admin: pg.Pool;
 let pool: pg.Pool;
 let worker: pg.Pool;
 let app: FastifyInstance;
 const meta = new FakeMetaConnect();
 const sender = new FakeSender();
+const mailer = new FakeMailer();
+let clock = SUNDAY_10AM;
 const owner = as(CLIENT, OWNER);
 
 beforeAll(async () => {
@@ -70,9 +80,11 @@ beforeAll(async () => {
     WHATSAPP_TOKEN_KEY: KEY,
     WHATSAPP_DEV_REDIRECT_TO: MY_PHONE,
     WHATSAPP_APP_SECRET: SECRET,
+    CONTACT_INBOX: 'team@talos.example',
+    SUPPORT_WHATSAPP: '966500000123',
   });
   app = buildApp(config, pool, {
-    whatsapp: sender, metaConnect: meta, workerPool: worker, now: () => SUNDAY_10AM, processWebhooksInline: true,
+    whatsapp: sender, metaConnect: meta, workerPool: worker, now: () => clock, processWebhooksInline: true, mailer,
   });
   await app.ready();
 });
@@ -172,11 +184,50 @@ describe('the Graph calls', () => {
   });
 });
 
+describe('Meta\'s window filled in, and where companies stop', () => {
+  const stop = (body: Record<string, unknown>, headers: Record<string, string> = owner) =>
+    app.inject({ method: 'POST', url: '/api/whatsapp/stops', headers, payload: body });
+
+  it('owners and admins get what Talos already knows, to fill in Meta\'s window; others do not', async () => {
+    const v = (await get()).json();
+    expect(v.setup.support_whatsapp).toBe('966500000123');
+    expect(v.prefill.business).toMatchObject({ name: expect.any(String), email: expect.stringContaining('@'), timezone: 'UTC+03:00' });
+    expect(v.prefill.phone.displayName).toBeTruthy();
+    expect(v.last_stop).toBeNull();
+    expect((await get(as(CLIENT, VIEWER))).json().prefill).toBeNull();
+    expect((await get(as(CLIENT, STAFF))).json().prefill).toBeNull();
+  });
+
+  it('a stop is kept, shown as help, and Talos\'s team is emailed once every 30 minutes', async () => {
+    expect((await stop({ outcome: 'cancelled', step: 'PHONE_NUMBER_VERIFICATION' }, as(CLIENT, STAFF))).statusCode).toBe(403);
+    expect((await stop({ outcome: 'cancelled', step: 'drop table' })).statusCode).toBe(400);
+    expect((await stop({ outcome: 'later' })).statusCode).toBe(400);
+
+    clock = new Date('2026-11-08T07:00:00Z');
+    expect((await stop({ outcome: 'cancelled', step: 'PHONE_NUMBER_VERIFICATION' })).statusCode).toBe(204);
+    clock = new Date('2026-11-08T07:10:00Z');
+    expect((await stop({ outcome: 'error', step: 'BUSINESS_ACCOUNT', message: 'Business name already used' })).statusCode).toBe(204);
+    expect(mailer.sent).toHaveLength(1);
+    expect(mailer.sent[0]).toMatchObject({ to: 'team@talos.example', subject: expect.stringContaining('WhatsApp setup stopped') });
+    expect(mailer.sent[0]!.text).toContain('PHONE_NUMBER_VERIFICATION');
+    expect(mailer.sent[0]!.html).not.toContain('<script');
+    clock = new Date('2026-11-08T07:45:00Z');
+    await stop({ outcome: 'blocked' });
+    expect(mailer.sent).toHaveLength(2);
+    clock = SUNDAY_10AM;
+
+    expect((await get()).json().last_stop).toMatchObject({ outcome: 'blocked', step: null });
+    // Another company sees nothing of it.
+    expect((await get(as(OTHER_CLIENT, OTHER_USER))).json().last_stop).toBeNull();
+  });
+});
+
 describe('connecting a number', () => {
   it('before: the company uses Talos\'s shared test number, and connecting is offered', async () => {
     const res = await get();
     expect(res.statusCode).toBe(200);
     expect(res.json()).toMatchObject({ setup: { mode: 'fake', app_id: null }, number: { own: false, status: 'active' }, templates: { total: 0 } });
+    expect(res.json().last_stop).not.toBeNull(); // still shown until the company's own number is connected
   });
 
   it('only owners and admins may connect', async () => {
@@ -221,6 +272,7 @@ describe('connecting a number', () => {
     expect(log.rows.length).toBeGreaterThan(0);
     expect(log.rows.some((r) => r.d.includes('fake-token'))).toBe(false);
     expect(await block()).toBeNull();
+    expect(v.last_stop).toBeNull(); // connected: no more help for where it stopped
   });
 
   it('another company cannot see the number, nor take it', async () => {

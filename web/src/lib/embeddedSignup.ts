@@ -10,12 +10,49 @@
  * when the API says the real Meta is on (setup.mode = meta). In development and
  * tests (mode = fake) nothing is loaded and made-up ids are returned.
  */
-import type { WhatsAppConnection, WhatsAppSignup } from '../api/types';
+import type { WhatsAppConnection, WhatsAppPrefill, WhatsAppSignup } from '../api/types';
 
 export class SignupStopped extends Error {
-  constructor(readonly reason: 'cancelled' | 'error' | 'blocked', message: string) {
+  constructor(
+    readonly reason: 'cancelled' | 'error' | 'blocked',
+    message: string,
+    /** Meta's name for the screen the person was on, when Meta said. */
+    readonly step: string | null = null,
+  ) {
     super(message);
   }
+}
+
+/** Saudi mobile as Meta wants it: country code and the number without its leading 0. */
+export function saudiMobile(typed: string): { code: number; number: string } | null {
+  const d = typed.replace(/[^0-9]/g, '').replace(/^00/, '');
+  const m = /^(?:966|0)?(5[0-9]{8})$/.exec(d);
+  return m ? { code: 966, number: m[1]! } : null;
+}
+
+/**
+ * Meta's "pre-filled data": what Talos knows, plus the number and website typed on
+ * the WhatsApp step. Meta fills the business screen only when name, email, website
+ * and country are all there; the number screen is filled on its own.
+ */
+export function prefillSetup(prefill: WhatsAppPrefill | null, typed: { number?: string; website?: string }) {
+  if (!prefill) return {};
+  const phone = typed.number ? saudiMobile(typed.number) : null;
+  const website = typed.website?.trim();
+  return {
+    business: {
+      ...prefill.business,
+      address: prefill.business.address ?? { country: 'SA' as const },
+      ...(website ? { website: /^https?:\/\//i.test(website) ? website : `https://${website}` } : {}),
+      ...(phone ? { phone } : {}),
+    },
+    phone: prefill.phone,
+  };
+}
+
+function stepOf(data: Record<string, string> | undefined): string | null {
+  const step = data?.current_step;
+  return step && /^[A-Z0-9_]{1,80}$/.test(step) ? step : null;
 }
 
 interface FbLoginResponse {
@@ -67,7 +104,7 @@ function fromFacebook(origin: string): boolean {
 /** Opens Meta's window and waits for the company to finish it. */
 export async function runEmbeddedSignup(
   setup: WhatsAppConnection['setup'],
-  opts: { coexistence: boolean; lang: 'ar' | 'en' },
+  opts: { coexistence: boolean; lang: 'ar' | 'en'; prefill?: ReturnType<typeof prefillSetup> },
 ): Promise<WhatsAppSignup> {
   if (setup.mode === 'fake') {
     // Development: what Meta would return, with ids only the pretend Meta accepts.
@@ -108,9 +145,9 @@ export async function runEmbeddedSignup(
         ids = { waba_id: data.data.waba_id, phone_number_id: data.data.phone_number_id };
         finish();
       } else if (data.event === 'CANCEL') {
-        finish(new SignupStopped('cancelled', 'The sign-up was closed before it finished.'));
+        finish(new SignupStopped('cancelled', 'The sign-up was closed before it finished.', stepOf(data.data)));
       } else if (data.event === 'ERROR') {
-        finish(new SignupStopped('error', data.data?.error_message ?? 'Meta reported a problem. Please try again.'));
+        finish(new SignupStopped('error', data.data?.error_message ?? 'Meta reported a problem. Please try again.', stepOf(data.data)));
       }
     };
     window.addEventListener('message', onMessage);
@@ -123,7 +160,8 @@ export async function runEmbeddedSignup(
           // Meta's message with the ids can come a moment after the code.
           setTimeout(() => finish(ids ? undefined : new SignupStopped('error', 'Meta did not say which number was chosen. Please try again.')), 10_000);
         } else {
-          finish(new SignupStopped('cancelled', 'The sign-up was closed before it finished.'));
+          // Meta's message saying which screen it was closed on can come just after.
+          setTimeout(() => finish(new SignupStopped('cancelled', 'The sign-up was closed before it finished.')), 1500);
         }
       },
       {
@@ -131,7 +169,8 @@ export async function runEmbeddedSignup(
         response_type: 'code',
         override_default_response_type: true,
         extras: {
-          setup: {},
+          // A number kept on the WhatsApp Business app brings its own details from the app.
+          setup: opts.coexistence ? {} : (opts.prefill ?? {}),
           sessionInfoVersion: '3',
           // A number the company keeps on the WhatsApp Business app (coexistence).
           ...(opts.coexistence ? { featureType: 'whatsapp_business_app_onboarding' } : {}),

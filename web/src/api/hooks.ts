@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext } from 'react';
 import type { DataSource, DebtQuery, DisputeDecision, PaymentInput } from './source';
-import type { ApproveFilingInput, InvoiceDetailsInput, WhatsAppSignup, NajizUploadKind, DocType, FollowUpRules, LegalStatusInput, NajizDetailsInput, NewDebtorInput, OnboardingFileKind, OnboardingInput, User } from './types';
+import type { ApproveFilingInput, InvoiceDetailsInput, WhatsAppSignup, WhatsAppStop, NajizUploadKind, DocType, FollowUpRules, LegalStatusInput, NajizDetailsInput, NewDebtorInput, OnboardingFileKind, OnboardingInput, User } from './types';
 
 export const SourceContext = createContext<DataSource | null>(null);
 
@@ -151,6 +151,7 @@ const WHATSAPP_VIEWS = ['whatsapp', 'onboarding', 'templates', 'notifications', 
 export const useConnectWhatsApp = () => useAction((s, input: WhatsAppSignup) => s.connectWhatsApp(input), WHATSAPP_VIEWS);
 export const useRetryWhatsApp = () => useAction((s, _: void) => s.retryWhatsApp(), WHATSAPP_VIEWS);
 export const useDisconnectWhatsApp = () => useAction((s, _: void) => s.disconnectWhatsApp(), WHATSAPP_VIEWS);
+export const useRecordWhatsAppStop = () => useAction((s, stop: WhatsAppStop) => s.recordWhatsAppStop(stop), ['whatsapp']);
 export const usePayNow = () => useAction((s, _: void) => s.payNow(), BILLING_VIEWS);
 export const useSetCancel = () => useAction((s, cancel: boolean) => s.setCancel(cancel), BILLING_VIEWS);
 export const useSaveInvoiceDetails = () =>

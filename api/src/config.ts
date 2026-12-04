@@ -46,6 +46,8 @@ const schema = z.object({
   // The Meta app (its secret is WHATSAPP_APP_SECRET) and its Embedded Signup configuration.
   META_APP_ID: z.string().regex(/^[0-9]+$/, 'must be digits').optional(),
   META_CONFIG_ID: z.string().regex(/^[0-9]+$/, 'must be digits').optional(),
+  // Talos's own WhatsApp for "Book a setup call" on the WhatsApp step: digits with the country code (9665XXXXXXXX).
+  SUPPORT_WHATSAPP: z.string().regex(/^[1-9][0-9]{7,14}$/, 'digits with the country code, no +').optional(),
   // Seals each company's WhatsApp token: 32 bytes in base64 (openssl rand -base64 32). Secret manager only.
   WHATSAPP_TOKEN_KEY: z.string().optional(),
 

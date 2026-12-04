@@ -778,10 +778,24 @@ await step('sign up in Arabic: one plan only, the account and the terms, then se
   const connectWa = page.getByRole('button', { name: t['wa.connect'] });
   await connectWa.waitFor();
   assert.equal(await connectWa.isDisabled(), true, 'a choice comes before Meta\'s window');
+  const connectAgain = page.getByRole('button', { name: t['wa.connectAgain'] });
+  // Meta's window filled in with what Talos knows; a window closed early leaves help for that step.
+  const pre = (await api('/api/whatsapp')).prefill;
+  assert.ok(pre.business.name && pre.business.email.includes('@') && pre.phone.displayName, 'Meta\'s window is filled in');
+  const stopped = await page.request.post(`${APP}/api/whatsapp/stops`, {
+    headers: { 'x-talos': '1', 'content-type': 'application/json' },
+    data: { outcome: 'cancelled', step: 'PHONE_NUMBER_VERIFICATION' },
+  });
+  assert.equal(stopped.status(), 204);
+  await page.reload();
+  await page.getByRole('button', { name: new RegExp(t['welcome.step.whatsapp']) }).click();
+  await page.getByText(t['wa.stuck.code']).waitFor();
   await page.getByRole('radio', { name: new RegExp(t['wa.api']) }).check();
+  assert.equal(await page.getByRole('listitem').filter({ hasText: t['wa.guide.code.api'] }).getAttribute('aria-current'), 'step');
+  await page.getByLabel(t['wa.typed.number']).fill('0551234567');
   await axe(page, 'whatsapp ar connect');
   assert.deepEqual(await englishLeftInArabic(page), [], 'English left on the Arabic WhatsApp step');
-  await connectWa.click();
+  await connectAgain.click();
   await page.getByText(t['wa.before']).waitFor();
   await axe(page, 'whatsapp ar connected');
   assert.deepEqual(await englishLeftInArabic(page), [], 'English left on the Arabic WhatsApp step once connected');

@@ -17,6 +17,9 @@
 --    and a new purpose for the Nafath number sent to a company's owner.
 -- 4. app.client_messaging_block(): nothing is sent without a working number
 --    (whatsapp_not_connected).
+-- 5. app.whatsapp_signup_stops: where a company stopped in Meta's sign-up
+--    window, so the dashboard shows help for that step and Talos's team can
+--    call them.
 -- =====================================================================
 
 -- ---------------------------------------------------------------------
@@ -206,3 +209,29 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $$
     FROM app.clients c
    WHERE c.id = p_client
 $$;
+
+-- ---------------------------------------------------------------------
+-- 5. Where a company stopped in Meta's sign-up window
+-- ---------------------------------------------------------------------
+
+CREATE TABLE app.whatsapp_signup_stops (
+  id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  client_id   uuid NOT NULL REFERENCES app.clients(id) ON DELETE CASCADE,
+  user_id     uuid REFERENCES app.users(id) ON DELETE SET NULL,
+  -- cancelled: closed Meta's window; error: Meta reported a problem; blocked: the window could not open.
+  outcome     text NOT NULL CHECK (outcome IN ('cancelled', 'error', 'blocked')),
+  step        text CHECK (step ~ '^[A-Z0-9_]{1,80}$'),        -- Meta's name for the screen they were on
+  message     text CHECK (length(message) <= 300),            -- Meta's words, for an error
+  -- Talos's team was emailed about this one (at most one email per company every 30 minutes).
+  team_told   boolean NOT NULL DEFAULT false,
+  created_at  timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX whatsapp_signup_stops_client ON app.whatsapp_signup_stops (client_id, created_at DESC);
+
+ALTER TABLE app.whatsapp_signup_stops ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON app.whatsapp_signup_stops
+  USING (client_id = app.current_client_id()) WITH CHECK (client_id = app.current_client_id());
+CREATE POLICY worker_all ON app.whatsapp_signup_stops TO talos_worker USING (true) WITH CHECK (true);
+-- Added only: nobody changes or removes what happened.
+GRANT SELECT, INSERT ON app.whatsapp_signup_stops TO talos_app, talos_worker;
+REVOKE UPDATE, DELETE ON app.whatsapp_signup_stops FROM talos_app;

@@ -11,7 +11,7 @@ import type {
   LegalCaseDetail, LegalEvent, LegalRow, LegalStage, NajizCaseStep, NajizField, NajizRun,
   Approvals, DebtorDetail, DebtRow, DebtStatus, Debtor, DocumentInfo, FollowUpRules, ImportReport, Language, Notification, Phone, Summary,
   Task, Template, TimelineEvent, User, WaitingReminder, Onboarding, OnboardingStep, FileLite,
-  Billing, BillingCharge, MeBilling, InvoiceDetails, InvoiceItem, Invoices, WhatsAppConnection,
+  Billing, BillingCharge, MeBilling, InvoiceDetails, InvoiceItem, Invoices, WhatsAppConnection, WhatsAppStop,
 } from './types';
 
 const CLIENT = '11111111-1111-4111-8111-111111111111';
@@ -238,7 +238,7 @@ const REQUIRED: OnboardingStep[] = ['company', 'owner', 'authorization', 'whatsa
  * the prototype has none. #/settings/whatsapp?wa=none, ?wa=connecting and
  * ?wa=refused open the other states, for design reviews.
  */
-const waParam = typeof location !== 'undefined' ? /[?&]wa=(none|connecting|refused)\b/.exec(location.hash)?.[1] : undefined;
+const waParam = typeof location !== 'undefined' ? /[?&]wa=(none|connecting|refused|stopped)\b/.exec(location.hash)?.[1] : undefined;
 const demoWa = {
   state: (waParam ?? 'connected') as 'none' | 'connected' | 'connecting' | 'refused',
   coexistence: true,
@@ -246,14 +246,26 @@ const demoWa = {
   touched: false,
   /** Setup was opened: the company is new. */
   inSetup: false,
+  lastStop: (/[?&]wa=stopped\b/.test(typeof location !== 'undefined' ? location.hash : '')
+    ? { outcome: 'cancelled', step: 'PHONE_NUMBER_VERIFICATION', message: null, at: ago(1) }
+    : null) as (WhatsAppStop & { at: string }) | null,
 };
 function whatsappNow(): WhatsAppConnection {
   // A company in setup has no number yet, until it connects one here.
-  const st = (setup.signedUpAs || demoWa.inSetup) && !demoWa.touched && !waParam ? 'none' : demoWa.state;
-  const setupInfo = { mode: 'fake' as const, app_id: null, config_id: null, api_version: 'v21.0' };
-  if (st === 'none') return { setup: setupInfo, number: null, templates: { total: 0, approved: 0, waiting: 0, refused: [] } };
+  const raw = waParam === 'stopped' ? 'none' : demoWa.state;
+  const st = (setup.signedUpAs || demoWa.inSetup) && !demoWa.touched && !waParam ? 'none' : raw;
+  const setupInfo = { mode: 'fake' as const, app_id: null, config_id: null, api_version: 'v21.0', support_whatsapp: '966500000123' };
+  const prefill = {
+    business: { name: 'مؤسسة النخبة للتوصيل', email: 'owner@alnokhba.example', timezone: 'UTC+03:00', address: { city: 'Jeddah', country: 'SA' as const } },
+    phone: { displayName: 'Al Nokhba Delivery' },
+  };
+  if (st === 'none') {
+    return { setup: setupInfo, prefill, last_stop: demoWa.lastStop, number: null, templates: { total: 0, approved: 0, waiting: 0, refused: [] } };
+  }
   return {
     setup: setupInfo,
+    prefill,
+    last_stop: null,
     number: {
       display_phone: '+966551234567',
       display_name: 'Al Nokhba Delivery',
@@ -666,7 +678,12 @@ export const demoSource: DataSource = {
     demoWa.state = 'connected';
     demoWa.coexistence = input.coexistence;
     demoWa.touched = true;
+    demoWa.lastStop = null;
     return whatsappNow();
+  },
+  recordWhatsAppStop: async (stop) => {
+    await pause(null);
+    demoWa.lastStop = { ...stop, at: new Date().toISOString() };
   },
   retryWhatsApp: async () => {
     await pause(null);

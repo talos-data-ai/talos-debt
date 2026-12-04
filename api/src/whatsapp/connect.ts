@@ -20,6 +20,7 @@ import { randomInt } from 'node:crypto';
 import type pg from 'pg';
 import type { Config } from '../config.js';
 import { withTenant, type Db, type TenantContext } from '../db.js';
+import type { Mailer } from '../login/mailer.js';
 import { MetaError, type MetaConnect, type TemplateRequest } from './meta-connect.js';
 import { sealFor, type TokenSeal } from './seal.js';
 
@@ -134,7 +135,7 @@ export async function connectWhatsApp(deps: ConnectDeps, ctx: TenantContext, inp
   });
 
   await submitTemplates(deps, ctx, input.waba_id, token);
-  return withTenant(deps.pool, ctx, (db) => loadConnection(db, deps.config));
+  return withTenant(deps.pool, ctx, (db) => loadConnection(db, deps.config, true, deps.now()));
 }
 
 /** Registration failed, or templates were never sent: try again with the saved token. */
@@ -180,14 +181,14 @@ export async function retryConnection(deps: ConnectDeps, ctx: TenantContext) {
     });
   }
   await submitTemplates(deps, ctx, own.n.waba_id, token);
-  return withTenant(deps.pool, ctx, (db) => loadConnection(db, deps.config));
+  return withTenant(deps.pool, ctx, (db) => loadConnection(db, deps.config, true, deps.now()));
 }
 
 export async function disconnectWhatsApp(deps: ConnectDeps, ctx: TenantContext) {
   return withTenant(deps.pool, ctx, async (db) => {
     const { rows } = await db.query<{ done: boolean }>(`SELECT app.disconnect_whatsapp() AS done`);
     if (!rows[0]!.done) throw new ConnectError('nothing_to_retry', 'There is no connected number');
-    return loadConnection(db, deps.config);
+    return loadConnection(db, deps.config, true, deps.now());
   });
 }
 
@@ -264,9 +265,32 @@ export async function submitTemplates(deps: ConnectDeps, ctx: TenantContext, wab
   return results;
 }
 
+/**
+ * What Talos already knows, passed into Meta's window so the company does not type it
+ * again (Meta's "pre-filled data"). The browser adds the website and the number,
+ * which the person types on the WhatsApp step. Meta's own field names.
+ */
+export interface SignupPrefill {
+  business: {
+    name: string;
+    email: string;
+    address?: { streetAddress1?: string; streetAddress2?: string; city?: string; zipPostal?: string; country: 'SA' };
+    timezone: string;
+  };
+  phone: { displayName: string };
+}
+
 export interface ConnectionView {
   /** Connecting is turned on here, and how the browser opens Meta's window. */
-  setup: { mode: 'off' | 'fake' | 'meta'; app_id: string | null; config_id: string | null; api_version: string };
+  setup: {
+    mode: 'off' | 'fake' | 'meta'; app_id: string | null; config_id: string | null; api_version: string;
+    /** Talos's WhatsApp for "Book a setup call", digits only, or null. */
+    support_whatsapp: string | null;
+  };
+  /** Owners and admins only: what Meta's window is filled with. */
+  prefill: SignupPrefill | null;
+  /** Where the company last stopped in Meta's window (last 7 days), while it has no number of its own. */
+  last_stop: null | { outcome: 'cancelled' | 'error' | 'blocked'; step: string | null; message: string | null; at: string };
   number: null | {
     display_phone: string;
     display_name: string;
@@ -283,8 +307,8 @@ export interface ConnectionView {
   templates: { total: number; approved: number; waiting: number; refused: { name: string; language: string; reason: string | null }[] };
 }
 
-/** Where the company's WhatsApp stands. Call inside withTenant. */
-export async function loadConnection(db: Db, config: Config): Promise<ConnectionView> {
+/** Where the company's WhatsApp stands. Call inside withTenant. canEdit: an owner or admin is reading. */
+export async function loadConnection(db: Db, config: Config, canEdit = true, now: Date = new Date()): Promise<ConnectionView> {
   const n = (
     await db.query<{
       display_phone: string; display_name: string; status: string; name_status: string; quality_rating: string | null;
@@ -308,13 +332,26 @@ export async function loadConnection(db: Db, config: Config): Promise<Connection
         WHERE client_id = app.current_client_id() AND purpose <> 'nafath_code' ORDER BY meta_template_name, language`,
     )
   ).rows;
+  const ownWorking = n?.own === true && n.status !== 'disabled';
+  const stop = ownWorking
+    ? undefined
+    : (
+        await db.query<{ outcome: 'cancelled' | 'error' | 'blocked'; step: string | null; message: string | null; created_at: Date }>(
+          `SELECT outcome, step, message, created_at FROM app.whatsapp_signup_stops
+            WHERE created_at > $1::timestamptz - interval '7 days' ORDER BY created_at DESC LIMIT 1`,
+          [now],
+        )
+      ).rows[0];
   return {
     setup: {
       mode: config.WHATSAPP_CONNECT,
       app_id: config.WHATSAPP_CONNECT === 'meta' ? (config.META_APP_ID ?? null) : null,
       config_id: config.WHATSAPP_CONNECT === 'meta' ? (config.META_CONFIG_ID ?? null) : null,
       api_version: config.WHATSAPP_API_VERSION,
+      support_whatsapp: config.SUPPORT_WHATSAPP ?? null,
     },
+    prefill: canEdit ? await loadPrefill(db) : null,
+    last_stop: stop ? { outcome: stop.outcome, step: stop.step, message: stop.message, at: stop.created_at.toISOString() } : null,
     number: n
       ? {
           display_phone: n.display_phone, display_name: n.display_name, status: n.status, name_status: n.name_status,
@@ -331,6 +368,114 @@ export async function loadConnection(db: Db, config: Config): Promise<Connection
         .map((x) => ({ name: x.meta_template_name, language: x.language, reason: x.status_reason })),
     },
   };
+}
+
+async function loadPrefill(db: Db): Promise<SignupPrefill> {
+  const c = (
+    await db.query<{
+      legal_name: string; trade_name: string | null; owner_email: string; address_building: string | null;
+      address_street: string | null; address_district: string | null; address_city: string | null; address_postal: string | null;
+    }>(
+      `SELECT legal_name, trade_name, owner_email::text AS owner_email, address_building, address_street, address_district,
+              address_city, address_postal
+         FROM app.clients WHERE id = app.current_client_id()`,
+    )
+  ).rows[0]!;
+  const street = [c.address_building, c.address_street].filter(Boolean).join(' ');
+  const hasAddress = Boolean(street || c.address_city);
+  return {
+    business: {
+      // As on the commercial registration: Meta checks the business against it.
+      name: c.legal_name,
+      email: c.owner_email,
+      ...(hasAddress
+        ? {
+            address: {
+              ...(street ? { streetAddress1: street } : {}),
+              ...(c.address_district ? { streetAddress2: c.address_district } : {}),
+              ...(c.address_city ? { city: c.address_city } : {}),
+              ...(c.address_postal ? { zipPostal: c.address_postal } : {}),
+              country: 'SA' as const,
+            },
+          }
+        : {}),
+      timezone: 'UTC+03:00',
+    },
+    // The name debtors see; Meta reviews it.
+    phone: { displayName: c.trade_name ?? c.legal_name },
+  };
+}
+
+// ---------------------------------------------------------------------
+// Where a company stopped in Meta's window
+// ---------------------------------------------------------------------
+
+export interface StopInput {
+  outcome: 'cancelled' | 'error' | 'blocked';
+  step?: string;
+  message?: string;
+}
+
+/**
+ * Keeps where the company stopped, so the dashboard shows help for that step, and
+ * emails Talos's team (CONTACT_INBOX) so someone can call the same day: at most one
+ * email per company every 30 minutes. The email goes out after the row is saved.
+ */
+export async function recordSignupStop(
+  deps: ConnectDeps & { mailer: Mailer },
+  ctx: TenantContext,
+  input: StopInput,
+) {
+  const inbox = deps.config.CONTACT_INBOX;
+  const saved = await withTenant(deps.pool, ctx, async (db) => {
+    const recent = inbox
+      ? (
+          await db.query(
+            `SELECT 1 FROM app.whatsapp_signup_stops WHERE team_told AND created_at > $1::timestamptz - interval '30 minutes'`,
+            [deps.now()],
+          )
+        ).rowCount
+      : 1;
+    const tell = Boolean(inbox) && recent === 0;
+    await db.query(
+      `INSERT INTO app.whatsapp_signup_stops (client_id, user_id, outcome, step, message, team_told, created_at)
+       VALUES (app.current_client_id(), app.current_user_id(), $1, $2, $3, $4, $5)`,
+      [input.outcome, input.step ?? null, input.message ?? null, tell, deps.now()],
+    );
+    const who = (
+      await db.query<{ legal_name: string; owner_name: string; owner_phone: string; email: string | null; name: string | null }>(
+        `SELECT c.legal_name, c.owner_name, c.owner_phone, u.email::text AS email, u.full_name AS name
+           FROM app.clients c LEFT JOIN app.users u ON u.id = app.current_user_id()
+          WHERE c.id = app.current_client_id()`,
+      )
+    ).rows[0]!;
+    return { tell, who };
+  });
+
+  if (saved.tell && inbox) {
+    const w = saved.who;
+    const lines = [
+      `${w.legal_name} stopped while connecting its WhatsApp number.`,
+      '',
+      `Where: ${input.step ?? 'unknown step'} (${input.outcome})`,
+      ...(input.message ? [`Meta said: ${input.message}`] : []),
+      `Who: ${w.name ?? 'unknown'} ${w.email ? `<${w.email}>` : ''}`.trim(),
+      `Owner: ${w.owner_name}, ${w.owner_phone}`,
+      '',
+      'Call them today and offer a setup call (Settings, then WhatsApp).',
+    ];
+    const escape = (t: string) => t.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch]!);
+    try {
+      await deps.mailer.send({
+        to: inbox,
+        subject: `WhatsApp setup stopped: ${w.legal_name}`,
+        text: lines.join('\n'),
+        html: `<p>${lines.map(escape).join('<br>')}</p>`,
+      });
+    } catch {
+      // The stop is saved either way; the dashboard still shows the help.
+    }
+  }
 }
 
 async function notify(db: Db, now: Date, title: string, data: Record<string, unknown>) {

@@ -584,5 +584,35 @@ BEGIN
   RAISE NOTICE 'PASS 18: each company''s WhatsApp number follows its rules';
 END $$;
 
+-- ---------------------------------------------------------------------
+-- 19. Where companies stopped in Meta's sign-up window (0013)
+-- ---------------------------------------------------------------------
+DO $$
+DECLARE c uuid := '11111111-1111-4111-8111-111111111111';
+        o uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+BEGIN
+  PERFORM set_config('app.client_id', c::text, true);
+  INSERT INTO app.whatsapp_signup_stops (client_id, outcome, step) VALUES (c, 'cancelled', 'PHONE_NUMBER_VERIFICATION');
+  BEGIN
+    UPDATE app.whatsapp_signup_stops SET step = 'X';
+    RAISE EXCEPTION 'CHECK 19a FAILED: the API changed a sign-up stop';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO app.whatsapp_signup_stops (client_id, outcome, step) VALUES (c, 'cancelled', 'not a step; drop table');
+    RAISE EXCEPTION 'CHECK 19b FAILED: a step that is not Meta''s name was saved';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  PERFORM set_config('app.client_id', o::text, true);
+  ASSERT NOT EXISTS (SELECT 1 FROM app.whatsapp_signup_stops), 'CHECK 19c FAILED: another company sees the stops';
+  BEGIN
+    INSERT INTO app.whatsapp_signup_stops (client_id, outcome) VALUES (c, 'error');
+    RAISE EXCEPTION 'CHECK 19d FAILED: a stop was saved for another company';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  RAISE NOTICE 'PASS 19: sign-up stops are kept per company and never changed';
+END $$;
+
 ROLLBACK;
 \echo 'All database checks passed.'
+

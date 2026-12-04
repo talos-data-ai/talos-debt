@@ -143,7 +143,7 @@ export function buildApp(config: Config, pool: pg.Pool, deps: AppDeps = {}): Fas
     onboardingRoutes(api, { pool, storage });
     billingRoutes(api, billing);
     invoiceRoutes(api, { ...billing, pdf });
-    whatsappRoutes(api, { pool, config, meta: metaConnect, now });
+    whatsappRoutes(api, { pool, config, meta: metaConnect, now, mailer });
   });
 
   // Meta's webhook: no user login; requests are checked by signature instead.

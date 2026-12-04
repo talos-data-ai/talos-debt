@@ -637,7 +637,15 @@ export type OnboardingInput =
 /** The company's own WhatsApp number (Talos as a Meta Tech Provider, API 0013). */
 export interface WhatsAppConnection {
   /** How the browser opens Meta's sign-up window: off (not offered), fake (development), meta. */
-  setup: { mode: 'off' | 'fake' | 'meta'; app_id: string | null; config_id: string | null; api_version: string };
+  setup: {
+    mode: 'off' | 'fake' | 'meta'; app_id: string | null; config_id: string | null; api_version: string;
+    /** Talos's WhatsApp for "Book a setup call": digits with the country code, or null. */
+    support_whatsapp: string | null;
+  };
+  /** Owners and admins: what Talos fills into Meta's window (Meta's own field names). */
+  prefill: WhatsAppPrefill | null;
+  /** Where the company last stopped in Meta's window (last 7 days), until its own number works. */
+  last_stop: WhatsAppStop & { at: string } | null;
   number: null | {
     display_phone: string;
     display_name: string;
@@ -652,6 +660,24 @@ export interface WhatsAppConnection {
     own: boolean;
   };
   templates: { total: number; approved: number; waiting: number; refused: { name: string; language: string; reason: string | null }[] };
+}
+
+export interface WhatsAppPrefill {
+  business: {
+    name: string;
+    email: string;
+    address?: { streetAddress1?: string; streetAddress2?: string; city?: string; zipPostal?: string; country: 'SA' };
+    timezone: string;
+  };
+  phone: { displayName: string };
+}
+
+/** Meta's window was closed (cancelled), reported a problem (error) or could not open (blocked). */
+export interface WhatsAppStop {
+  outcome: 'cancelled' | 'error' | 'blocked';
+  /** Meta's name for the screen, for example PHONE_NUMBER_VERIFICATION. */
+  step: string | null;
+  message: string | null;
 }
 
 /** What Meta's sign-up window returns to the browser, sent on to the API. */

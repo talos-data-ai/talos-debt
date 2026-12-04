@@ -18,6 +18,21 @@ What is built (branch `sal/whatsapp-tech-provider`), tested with a pretend Meta 
 | Meta's window in the browser | `web/src/lib/embeddedSignup.ts` |
 | The screen: Settings, then WhatsApp, and the WhatsApp step in setup | `web/src/pages/WhatsApp.tsx` |
 
+## The plan (Sal, 4 December 2026)
+
+- **Pilot: no partner.** Talos connects clients directly as a Tech Provider. Talos pays no monthly fee; Meta bills each client for its own messages, so each client adds its own card in Meta. Clients sign in to Meta's window with a Facebook account (any staff member's, even a new one).
+- **At 20 to 30 clients: look again at a Solution Partner** (360dialog's QR sign-up with no Facebook account, and Meta paid by the partner). The code already allows a partner (Part 2).
+- **Connecting is made short** (Part 5): Meta's window is filled in with what Talos knows, a guide shows each step, a window closed early shows help for that step and emails Talos's team, and there is a "Book a setup call" button.
+
+## Meta's rule on debt collection (open, read first)
+
+Meta's WhatsApp Business Messaging Policy (section 4) lists "Payday loans, paycheck advances, peer-to-peer lending, debt collection, and bail bonds" among what may not be done on WhatsApp, whatever licenses a business holds. 360dialog (3 December 2026) said reminders about upcoming or due payments, tied to one invoice or transaction, with no pressure or penalty wording, are fine as utility templates; collecting overdue debts is not, and Meta may restrict accounts used for it. This holds with or without a partner.
+
+What this means for Talos, until Sal decides otherwise:
+- Each company sends from its own number, in its own name, only to people who owe that company (never a collection agency look).
+- Templates are factual and tied to one record: amount, due date, reference. No pressure, no penalties, no mention of legal steps in WhatsApp messages (agent rule 4 allows a factual mention today; Sal to decide whether WhatsApp drops it, with legal steps kept to Najiz and the dashboard).
+- The App Review description says what Talos really does, in these terms. Do not record the App Review videos or submit until Sal has decided the wording.
+
 ## Part 1: What Sal does in Meta (step by step)
 
 Meta business verification is done (2 December 2026). Everything below is in the **Meta App Dashboard** (developers.facebook.com, then My Apps), signed in with the account that manages the Talos business portfolio.
@@ -127,6 +142,14 @@ The API refuses to start with `WHATSAPP_CONNECT=fake` in production, or with `me
 - A refused template is never used. Debtors who read that language get an approved Arabic or English template until it is fixed.
 - **Disconnecting** (Settings, then WhatsApp) deletes the token and stops all messages at once. The number stays the company's on WhatsApp. Deleting a client deletes its number and token.
 - Tests never call Meta (`FakeMetaConnect`).
+
+## Part 5: Making connecting short
+
+- **Meta's window is filled in** (Meta's "pre-filled data"): `GET /api/whatsapp` gives owners and admins the company's legal name, the owner's email, the national address and the name debtors see (`prefill`); the browser adds the number and website typed on the WhatsApp step (`prefillSetup` in `web/src/lib/embeddedSignup.ts`). Meta fills the business screen only when name, email, website and country are all there, and the number screen on its own. A number kept on the WhatsApp Business app brings its own details, so nothing is filled in for it.
+- **A guide** on the WhatsApp step shows the five steps of Meta's window (sign in, check the company, add the number, confirm the code, finish), worded for a number on the Business app or not, with a link to create a Facebook account.
+- **Where it stopped:** when Meta's window is closed early, reports a problem, or cannot open, the browser sends Meta's name for the screen (`current_step`) to `POST /api/whatsapp/stops`. It is kept in `app.whatsapp_signup_stops` (0013); the WhatsApp step marks that step in the guide with help for it, for 7 days or until the number works; and Talos's team gets an email at `CONTACT_INBOX` (at most one per company every 30 minutes) to call the client.
+- **Book a setup call** opens a WhatsApp chat with Talos (`SUPPORT_WHATSAPP`), with the company's name filled in.
+- Pictures of Meta's screens can be added to the guide after the first real connection (1.9).
 
 ### Still to do
 

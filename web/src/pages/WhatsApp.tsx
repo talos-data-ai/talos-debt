@@ -5,16 +5,21 @@
  * the number, and the three things WhatsApp must approve before the first
  * reminder, in the order they happen. Meta's window is the moment here, so
  * the screen itself stays still.
+ *
+ * Connecting is made short: Meta's window is filled in with what Talos already
+ * knows (Meta's pre-filled data), a guide shows each step of the window, and if
+ * the window is closed early the screen shows help for the step it stopped on
+ * and Talos's team is told, so someone can call.
  */
 import { CheckCircle2, Clock3, MessageCircle, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { ApiError } from '../api/source';
-import { useConnectWhatsApp, useDisconnectWhatsApp, useMe, useRetryWhatsApp, useWhatsApp } from '../api/hooks';
+import { useConnectWhatsApp, useDisconnectWhatsApp, useMe, useRecordWhatsAppStop, useRetryWhatsApp, useWhatsApp } from '../api/hooks';
 import type { WhatsAppConnection } from '../api/types';
 import { ErrorState, Loading } from '../components/bits';
-import { Dialog, FormError, errorText, useToast } from '../components/ui';
+import { Dialog, Field, FormError, errorText, useToast } from '../components/ui';
 import { useI18n, type MessageKey } from '../i18n';
-import { runEmbeddedSignup, SignupStopped } from '../lib/embeddedSignup';
+import { prefillSetup, runEmbeddedSignup, saudiMobile, SignupStopped } from '../lib/embeddedSignup';
 
 type Num = NonNullable<WhatsAppConnection['number']>;
 
@@ -50,33 +55,71 @@ export function WhatsAppPanel({ onDone }: { onDone?: () => void } = {}) {
   );
 }
 
+// ------------------------------------------------------------------ connecting
+
+type GuideStep = 'signin' | 'business' | 'number' | 'code' | 'finish';
+const GUIDE: GuideStep[] = ['signin', 'business', 'number', 'code', 'finish'];
+
+/**
+ * Which guide step a Meta screen belongs to. Meta names its screens (current_step);
+ * the names are matched by their words, so a new screen still lands on the right
+ * step, and an unknown one on none.
+ */
+export function guideStepOf(step: string | null): GuideStep | null {
+  if (!step) return null;
+  if (/LOGIN|AUTH|FACEBOOK|FB_/.test(step)) return 'signin';
+  if (/VERIF|OTP|CODE|QR|PIN/.test(step)) return 'code';
+  if (/PHONE|NUMBER|PROFILE|DISPLAY_NAME/.test(step)) return 'number';
+  if (/BUSINESS|WABA|PORTFOLIO|ACCOUNT|ASSET/.test(step)) return 'business';
+  if (/PERMISSION|REVIEW|SUCCESS|FINISH|CONFIRM/.test(step)) return 'finish';
+  return null;
+}
+
 function Connect({ c, canEdit, onDone }: { c: WhatsAppConnection; canEdit: boolean; onDone?: () => void }) {
   const { t, lang } = useI18n();
   const connect = useConnectWhatsApp();
+  const recordStop = useRecordWhatsAppStop();
   const toast = useToast();
   const [app, setApp] = useState<boolean | null>(null);
+  const [number, setNumber] = useState('');
+  const [website, setWebsite] = useState('');
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const shared = c.number && !c.number.own ? c.number : null;
   const off = c.setup.mode === 'off';
+  const numberBad = number.trim() !== '' && !saudiMobile(number);
+  const stop = c.last_stop;
+  const stuckAt = stop ? guideStepOf(stop.step) : null;
+  const coex = app === true;
 
   const start = async () => {
-    if (app === null) return;
+    if (app === null || numberBad) return;
     setError(undefined);
     setBusy(true);
     try {
-      const signup = await runEmbeddedSignup(c.setup, { coexistence: app, lang: lang === 'ar' ? 'ar' : 'en' });
+      const signup = await runEmbeddedSignup(c.setup, {
+        coexistence: app,
+        lang: lang === 'ar' ? 'ar' : 'en',
+        prefill: prefillSetup(c.prefill, { number, website }),
+      });
       await connect.mutateAsync(signup);
       toast(t('wa.done'));
     } catch (err) {
-      if (err instanceof SignupStopped) setError(err.reason === 'cancelled' ? t('wa.cancelled') : err.message);
-      // Meta's own words for what went wrong.
-      else if (err instanceof ApiError && err.code === 'meta_failed') setError(err.message);
+      if (err instanceof SignupStopped) {
+        // Kept, so this screen shows help for that step and Talos's team can call.
+        recordStop.mutate({ outcome: err.reason, step: err.step, message: err.reason === 'error' ? err.message : null });
+        if (err.reason === 'error') setError(err.message);
+      } else if (err instanceof ApiError && err.code === 'meta_failed') setError(err.message);
       else setError(errorText(err, t));
     } finally {
       setBusy(false);
     }
   };
+
+  const company = c.prefill?.business.name ?? '';
+  const callLink = c.setup.support_whatsapp
+    ? `https://wa.me/${c.setup.support_whatsapp}?text=${encodeURIComponent(t('wa.call.text', { company }))}`
+    : null;
 
   return (
     <div className="wa-connect">
@@ -87,6 +130,20 @@ function Connect({ c, canEdit, onDone }: { c: WhatsAppConnection; canEdit: boole
             {t('wa.sharedNow')} <bdi dir="ltr">{shared.display_phone}</bdi>
           </span>
         </p>
+      )}
+      {stop && canEdit && !off && (
+        <div className="callout wa-stuck" role="status">
+          <span>
+            <strong>{stop.outcome === 'blocked' ? t('wa.stuck.blocked') : stuckAt ? t('wa.stuck.at', { step: t(`wa.guide.${stuckAt}` as MessageKey) }) : t('wa.stuck.closed')}</strong>{' '}
+            {stop.outcome !== 'blocked' && stuckAt && t(`wa.stuck.${stuckAt}${coex && stuckAt === 'code' ? '.app' : ''}` as MessageKey)}
+            {stop.outcome === 'error' && stop.message && (
+              <>
+                {' '}
+                {t('wa.problem')} <bdi dir="auto">{stop.message}</bdi>
+              </>
+            )}
+          </span>
+        </div>
       )}
       {off ? (
         <p className="muted">{t('wa.off')}</p>
@@ -106,23 +163,55 @@ function Connect({ c, canEdit, onDone }: { c: WhatsAppConnection; canEdit: boole
               </label>
             ))}
           </fieldset>
-          <div className="wa-need">
-            <h3>{t('wa.need')}</h3>
-            <ul>
-              <li>{t('wa.need.phone')}</li>
-              <li>{t('wa.need.name')}</li>
-              <li>{t('wa.need.meta')}</li>
-            </ul>
-          </div>
+
+          {app === false && (
+            <div className="wa-typed">
+              <p className="field-hint">{t('wa.typed.why')}</p>
+              <div className="form-row">
+                <Field label={t('wa.typed.number')} hint={t('wa.typed.numberHint')} error={numberBad ? t('wa.typed.numberBad') : undefined}>
+                  {(p) => <input {...p} dir="ltr" inputMode="tel" autoComplete="tel" value={number} onChange={(e) => setNumber(e.target.value)} />}
+                </Field>
+                <Field label={t('wa.typed.website')} hint={t('wa.typed.websiteHint')}>
+                  {(p) => <input {...p} dir="ltr" inputMode="url" autoComplete="url" value={website} onChange={(e) => setWebsite(e.target.value)} />}
+                </Field>
+              </div>
+            </div>
+          )}
+
+          {app !== null && (
+            <div className="wa-guide">
+              <h3>{t('wa.guide.title')}</h3>
+              {/* The order Meta's window goes in. */}
+              <ol>
+                {GUIDE.map((g) => (
+                  <li key={g} className={g === stuckAt ? 'is-stuck' : undefined} aria-current={g === stuckAt ? 'step' : undefined}>
+                    <strong>{t(`wa.guide.${g}` as MessageKey)}</strong>
+                    <span>{t(`wa.guide.${g}.${coex ? 'app' : 'api'}` as MessageKey)}</span>
+                    {g === 'signin' && (
+                      <a href="https://www.facebook.com/r.php" target="_blank" rel="noopener noreferrer">
+                        {t('wa.guide.newAccount')}
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+
           <FormError message={error} />
           <div className="form-actions">
+            {callLink && (
+              <a className="btn btn-quiet wa-call" href={callLink} target="_blank" rel="noopener noreferrer">
+                {t('wa.call')}
+              </a>
+            )}
             {onDone && (
               <button type="button" className="btn btn-quiet" onClick={onDone}>
                 {t('wa.continue')}
               </button>
             )}
-            <button type="button" className="btn btn-primary" onClick={start} disabled={app === null || busy} aria-busy={busy}>
-              {busy ? t('wa.connecting') : t('wa.connect')}
+            <button type="button" className="btn btn-primary" onClick={start} disabled={app === null || numberBad || busy} aria-busy={busy}>
+              {busy ? t('wa.connecting') : stop ? t('wa.connectAgain') : t('wa.connect')}
             </button>
           </div>
         </>

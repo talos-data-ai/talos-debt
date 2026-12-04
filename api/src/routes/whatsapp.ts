@@ -4,14 +4,16 @@
  *   POST /api/whatsapp/connect      finish Meta's sign-up window (owners and admins)
  *   POST /api/whatsapp/retry        try the failed steps again (owners and admins)
  *   POST /api/whatsapp/disconnect   stop using the number in Talos (owners and admins)
+ *   POST /api/whatsapp/stops        where Meta's window was closed or failed (owners and admins)
  */
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { requireRole, tenantOf } from '../auth.js';
 import { withTenant } from '../db.js';
 import { parseOr400 } from '../validation.js';
+import type { Mailer } from '../login/mailer.js';
 import {
-  ConnectError, connectWhatsApp, disconnectWhatsApp, loadConnection, retryConnection, type ConnectDeps,
+  ConnectError, connectWhatsApp, disconnectWhatsApp, loadConnection, recordSignupStop, retryConnection, type ConnectDeps,
 } from '../whatsapp/connect.js';
 
 const OWNER_ROLES = ['owner', 'admin'] as const;
@@ -22,6 +24,13 @@ const connectBody = z.object({
   waba_id: z.string().regex(/^[0-9]{5,30}$/, 'must be Meta\'s account id').or(z.string().regex(/^FAKE_[A-Z0-9_]{1,40}$/)),
   phone_number_id: z.string().regex(/^[0-9]{5,30}$/, 'must be Meta\'s number id').or(z.string().regex(/^FAKE_[A-Z0-9_]{1,40}$/)),
   coexistence: z.boolean().default(false),
+});
+
+const stopBody = z.object({
+  outcome: z.enum(['cancelled', 'error', 'blocked']),
+  // Meta's name for the screen (current_step), for example PHONE_NUMBER_VERIFICATION.
+  step: z.string().regex(/^[A-Z0-9_]{1,80}$/, 'must be Meta\'s step name').optional(),
+  message: z.string().trim().min(1).max(300).optional(),
 });
 
 const STATUS: Record<ConnectError['code'], number> = {
@@ -38,8 +47,19 @@ function refuse(reply: FastifyReply, err: unknown) {
   throw err;
 }
 
-export function whatsappRoutes(app: FastifyInstance, deps: ConnectDeps) {
-  app.get('/api/whatsapp', async (req) => withTenant(deps.pool, tenantOf(req.user!), (db) => loadConnection(db, deps.config)));
+export function whatsappRoutes(app: FastifyInstance, deps: ConnectDeps & { mailer: Mailer }) {
+  app.get('/api/whatsapp', async (req) =>
+    withTenant(deps.pool, tenantOf(req.user!), (db) =>
+      loadConnection(db, deps.config, (OWNER_ROLES as readonly string[]).includes(req.user!.role), deps.now()),
+    ),
+  );
+
+  app.post('/api/whatsapp/stops', { preHandler: requireRole(OWNER_ROLES) }, async (req, reply) => {
+    const body = parseOr400(stopBody, req.body, reply);
+    if (!body) return;
+    await recordSignupStop(deps, tenantOf(req.user!), body);
+    return reply.code(204).send();
+  });
 
   app.post('/api/whatsapp/connect', { preHandler: requireRole(OWNER_ROLES) }, async (req, reply) => {
     const body = parseOr400(connectBody, req.body, reply);
