@@ -95,7 +95,7 @@ Meta wants to see Talos using the two permissions:
 - **Video 1 (`whatsapp_business_messaging`)**: in the Talos dashboard, send a reminder to a debtor; then show the message arriving in WhatsApp on a phone.
 - **Video 2 (`whatsapp_business_management`)**: in the Talos dashboard, connect a number (Settings, then WhatsApp, then Connect WhatsApp), then show the message templates Talos created in **WhatsApp Manager, then Message templates**.
 
-Record the screen with the dashboard running against the real Meta (`WHATSAPP_CONNECT=meta`) and your own test number. If the dashboard is not hosted yet, Meta also accepts a recording of the same steps made with `curl` plus WhatsApp Manager. Claude can write those `curl` commands for you.
+Record the screen with the dashboard running against the real Meta (`WHATSAPP_CONNECT=meta`) and your own test number. Until the dashboard is hosted, record the same steps sent straight to Meta's API from a terminal, next to WhatsApp Manager and WhatsApp Web: every command and what to show are in `docs/meta-app-review-videos.md`.
 
 ### 6. Advanced access and App Review
 
