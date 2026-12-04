@@ -7,6 +7,7 @@ import type {
   OnboardingInput,
   SignUpInput,
   Billing, BillingGateway, CardInput, CardResult, InvoiceDetailsInput, Invoices,
+  WhatsAppConnection, WhatsAppSignup, WhatsAppStop,
 } from './types';
 
 export interface DebtQuery {
@@ -104,6 +105,14 @@ export interface DataSource {
   saveInvoiceDetails(input: InvoiceDetailsInput): Promise<Invoices & { issued: number }>;
   /** Where to download an invoice, or null for sample data. */
   invoiceUrl(id: string, format: 'pdf' | 'xml'): string | null;
+
+  // The company's own WhatsApp number (API 0013): everyone reads, owners and admins change
+  whatsapp(): Promise<WhatsAppConnection>;
+  connectWhatsApp(input: WhatsAppSignup): Promise<WhatsAppConnection>;
+  retryWhatsApp(): Promise<WhatsAppConnection>;
+  disconnectWhatsApp(): Promise<WhatsAppConnection>;
+  /** Where Meta's window stopped: help for that step here, and a call from Talos's team. */
+  recordWhatsAppStop(stop: WhatsAppStop): Promise<void>;
 
   // Legal and Najiz (Phase 5)
   legal(): Promise<LegalRow[]>;

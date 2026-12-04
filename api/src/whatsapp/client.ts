@@ -9,6 +9,8 @@ export interface TemplateMessage {
   templateName: string;
   languageCode: string; // Meta language code, e.g. "ar", "en", "en_US"
   bodyParams: string[]; // values for {{1}}, {{2}}, ...
+  /** The company's own business token, for a number the company connected (0013). Default: Talos's token. */
+  accessToken?: string;
 }
 
 export type SendResult =
@@ -19,6 +21,7 @@ export interface TextMessage {
   phoneNumberId: string;
   to: string;
   text: string;
+  accessToken?: string;
 }
 
 export interface WhatsAppSender {
@@ -35,7 +38,7 @@ export class MetaCloudSender implements WhatsAppSender {
   ) {}
 
   async sendText(msg: TextMessage): Promise<SendResult> {
-    return this.post(msg.phoneNumberId, {
+    return this.post(msg.phoneNumberId, msg.accessToken, {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to: msg.to.replace(/^\+/, ''),
@@ -58,16 +61,18 @@ export class MetaCloudSender implements WhatsAppSender {
           : {}),
       },
     };
-    return this.post(msg.phoneNumberId, body);
+    return this.post(msg.phoneNumberId, msg.accessToken, body);
   }
 
-  private async post(phoneNumberId: string, body: unknown): Promise<SendResult> {
+  private async post(phoneNumberId: string, accessToken: string | undefined, body: unknown): Promise<SendResult> {
+    const token = accessToken || this.token;
+    if (!token) return { ok: false, errorCode: 'no_token', errorMessage: 'No WhatsApp token for this number', retryable: false };
     const url = `https://graph.facebook.com/${this.apiVersion}/${encodeURIComponent(phoneNumberId)}/messages`;
     let res: Response;
     try {
       res = await this.fetchImpl(url, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(15_000),
       });

@@ -25,7 +25,9 @@ export interface Me {
 
 export type BillingStatus = 'trial' | 'active' | 'unpaid' | 'cancelled';
 /** Why Talos may not message the company's debtors now (app.client_messaging_block). */
-export type ClientBlock = 'setup_not_finished' | 'account_not_active' | 'no_authorization' | 'payment_needed' | 'trial_ended' | 'subscription_ended';
+export type ClientBlock =
+  | 'setup_not_finished' | 'account_not_active' | 'no_authorization' | 'payment_needed' | 'trial_ended' | 'subscription_ended'
+  | 'whatsapp_not_connected';
 
 /** What every page needs to show a billing notice. */
 export interface MeBilling {
@@ -300,8 +302,13 @@ export interface NotificationData {
     | 'promise_broken' | 'promise_partly' | 'not_sent' | 'send_failed' | 'maybe_not_sent' | 'summary'
     | 'najiz_filed' | 'najiz_stopped' | 'najiz_status' | 'setup_done'
     | 'billing_paid' | 'billing_failed' | 'trial_ending' | 'trial_ended' | 'renewal_soon' | 'subscription_cancelled' | 'subscription_ended'
-    | 'invoice_ready' | 'credit_note_ready' | 'invoice_rejected' | 'invoice_details_needed';
+    | 'invoice_ready' | 'credit_note_ready' | 'invoice_rejected' | 'invoice_details_needed'
+    | 'whatsapp_connected' | 'whatsapp_problem' | 'template_refused' | 'whatsapp_name_declined' | 'whatsapp_quality';
   name?: string;
+  /** The company's WhatsApp number (whatsapp_*). */
+  phone?: string;
+  /** A template's language (template_refused). */
+  language?: string;
   ref?: string | null;
   amount?: string;
   reminders?: number;
@@ -348,7 +355,7 @@ export interface Template {
   purpose: string;
   language: Language;
   meta_template_name: string;
-  approval_status: 'draft' | 'submitted' | 'approved' | 'rejected' | 'paused';
+  approval_status: 'draft' | 'submitted' | 'approved' | 'rejected' | 'paused' | 'disabled';
   body: string;
   shared: boolean;
 }
@@ -585,7 +592,7 @@ export interface SignUpInput {
   accepted_terms: boolean;
 }
 
-export type OnboardingStep = 'company' | 'owner' | 'bank' | 'authorization' | 'rules' | 'debtors';
+export type OnboardingStep = 'company' | 'owner' | 'bank' | 'authorization' | 'whatsapp' | 'rules' | 'debtors';
 export type OnboardingFileKind = 'cr' | 'establishment_contract' | 'iban_letter' | 'authorization';
 
 export interface FileLite {
@@ -626,3 +633,57 @@ export type OnboardingInput =
   | { step: 'bank'; bank_name: string; iban: string }
   | { step: 'rules' }
   | { step: 'debtors' };
+
+/** The company's own WhatsApp number (Talos as a Meta Tech Provider, API 0013). */
+export interface WhatsAppConnection {
+  /** How the browser opens Meta's sign-up window: off (not offered), fake (development), meta. */
+  setup: {
+    mode: 'off' | 'fake' | 'meta'; app_id: string | null; config_id: string | null; api_version: string;
+    /** Talos's WhatsApp for "Book a setup call": digits with the country code, or null. */
+    support_whatsapp: string | null;
+  };
+  /** Owners and admins: what Talos fills into Meta's window (Meta's own field names). */
+  prefill: WhatsAppPrefill | null;
+  /** Where the company last stopped in Meta's window (last 7 days), until its own number works. */
+  last_stop: WhatsAppStop & { at: string } | null;
+  number: null | {
+    display_phone: string;
+    display_name: string;
+    status: 'connecting' | 'active' | 'restricted' | 'disabled';
+    name_status: 'pending' | 'approved' | 'declined' | 'unknown';
+    quality_rating: 'green' | 'yellow' | 'red' | 'unknown' | null;
+    messaging_limit: string | null;
+    coexistence: boolean;
+    connected_at: string | null;
+    last_error: string | null;
+    /** false: Talos's shared number (development and the pilot). */
+    own: boolean;
+  };
+  templates: { total: number; approved: number; waiting: number; refused: { name: string; language: string; reason: string | null }[] };
+}
+
+export interface WhatsAppPrefill {
+  business: {
+    name: string;
+    email: string;
+    address?: { streetAddress1?: string; streetAddress2?: string; city?: string; zipPostal?: string; country: 'SA' };
+    timezone: string;
+  };
+  phone: { displayName: string };
+}
+
+/** Meta's window was closed (cancelled), reported a problem (error) or could not open (blocked). */
+export interface WhatsAppStop {
+  outcome: 'cancelled' | 'error' | 'blocked';
+  /** Meta's name for the screen, for example PHONE_NUMBER_VERIFICATION. */
+  step: string | null;
+  message: string | null;
+}
+
+/** What Meta's sign-up window returns to the browser, sent on to the API. */
+export interface WhatsAppSignup {
+  code: string;
+  waba_id: string;
+  phone_number_id: string;
+  coexistence: boolean;
+}

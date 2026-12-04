@@ -19,6 +19,8 @@ import { notificationLink, notificationText } from '../lib/notifications';
 import { NEW_IN_PLAN } from '../lib/plans';
 import { safeNext } from '../pages/Auth';
 import { luhnOk } from '../pages/Billing';
+import { guideStepOf } from '../pages/WhatsApp';
+import { prefillSetup, saudiMobile } from '../lib/embeddedSignup';
 
 const en = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate('en', k, v);
 const ar = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate('ar', k, v);
@@ -886,7 +888,7 @@ describe('sign-up and onboarding (7.5)', () => {
     await user.click(screen.getByRole('button', { name: en('signup.submit') }));
     expect(await screen.findByRole('heading', { name: en('welcome.title') })).toBeInTheDocument();
     expect(signed).toEqual([expect.objectContaining({ plan: 'legal', period: 'monthly', cr_number: '4030000000', accepted_terms: true })]);
-    expect(screen.getByText(en('welcome.progress', { done: 0, total: 6 }))).toBeInTheDocument();
+    expect(screen.getByText(en('welcome.progress', { done: 0, total: 7 }))).toBeInTheDocument();
 
     // Company: the unified number is checked, and the commercial registration must be a PDF.
     await user.click(screen.getByRole('button', { name: en('welcome.saveNext') }));
@@ -901,7 +903,7 @@ describe('sign-up and onboarding (7.5)', () => {
 
     // Owner: the ID number is checked, then only its last four digits are shown.
     expect(await screen.findByRole('heading', { name: en('welcome.step.owner') })).toBeInTheDocument();
-    expect(screen.getByText(en('welcome.progress', { done: 1, total: 6 }))).toBeInTheDocument();
+    expect(screen.getByText(en('welcome.progress', { done: 1, total: 7 }))).toBeInTheDocument();
     await user.click(screen.getByRole('radio', { name: en('idtype.iqama') }));
     await user.type(screen.getByLabelText(en('welcome.idNumber')), '1000000100');
     await user.click(screen.getByRole('button', { name: en('welcome.saveNext') }));
@@ -920,6 +922,73 @@ describe('sign-up and onboarding (7.5)', () => {
     // Authorization: the letter to sign is a Word file to download.
     await user.click(screen.getByRole('button', { name: new RegExp(en('welcome.step.authorization')) }));
     expect(await screen.findByRole('link', { name: en('welcome.authDownload') })).toHaveAttribute('download', 'authorization-letter.docx');
+
+    // WhatsApp: the company says whether the number stays on the Business app, then Meta's window opens.
+    await user.click(screen.getByRole('button', { name: new RegExp(en('welcome.step.whatsapp')) }));
+    const connect = await screen.findByRole('button', { name: en('wa.connect') });
+    expect(connect).toBeDisabled();
+    await user.click(screen.getByRole('radio', { name: new RegExp(en('wa.app')) }));
+    // The guide shows each step of Meta's window, for a number kept on the Business app.
+    expect(screen.getByText(en('wa.guide.code.app'))).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: en('wa.guide.newAccount') })).toHaveAttribute('href', 'https://www.facebook.com/r.php');
+    await user.click(connect);
+    expect(await screen.findByText(en('wa.before'))).toBeInTheDocument();
+    expect(screen.getByText(en('wa.appInUse.yes'))).toBeInTheDocument();
+    expect(await screen.findByText(en('welcome.progress', { done: 3, total: 7 }))).toBeInTheDocument();
+  });
+
+  it('WhatsApp: after Meta\'s window closed early, help for that step, the step marked, and a setup call', async () => {
+    const stopped: DataSource = {
+      ...demoSource,
+      me: async () => ({ ...(await demoSource.me()), user: { id: 'u-owner', fullName: 'Owner', role: 'owner' } }),
+      whatsapp: async () => ({
+        ...(await demoSource.whatsapp()),
+        number: null,
+        last_stop: { outcome: 'cancelled', step: 'PHONE_NUMBER_VERIFICATION', message: null, at: new Date().toISOString() },
+      }),
+    };
+    const user = userEvent.setup();
+    renderAt('/settings/whatsapp', stopped, 'ar');
+    expect(await screen.findByText(ar('wa.stuck.at', { step: ar('wa.guide.code') }))).toBeInTheDocument();
+    expect(screen.getByText(ar('wa.stuck.code'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: ar('wa.connectAgain') })).toBeDisabled();
+    const call = screen.getByRole('link', { name: ar('wa.call') });
+    expect(call.getAttribute('href')).toMatch(/^https:\/\/wa\.me\/966500000123\?text=/);
+    await user.click(screen.getByRole('radio', { name: new RegExp(ar('wa.api')) }));
+    const stuck = screen.getByText(ar('wa.guide.code.api')).closest('li')!;
+    expect(stuck).toHaveAttribute('aria-current', 'step');
+    // A number that is not a Saudi mobile is caught before Meta's window opens.
+    await user.type(screen.getByLabelText(ar('wa.typed.number')), '12345');
+    expect(screen.getByText(ar('wa.typed.numberBad'))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: ar('wa.connectAgain') })).toBeDisabled();
+  });
+
+  it('Meta\'s window: screens matched to the guide, numbers and the filled-in details as Meta wants them', () => {
+    expect(guideStepOf('PHONE_NUMBER_VERIFICATION')).toBe('code');
+    expect(guideStepOf('PHONE_NUMBER_SETUP')).toBe('number');
+    expect(guideStepOf('BUSINESS_ACCOUNT_SELECTION')).toBe('business');
+    expect(guideStepOf('LOGIN')).toBe('signin');
+    expect(guideStepOf('PERMISSIONS')).toBe('finish');
+    expect(guideStepOf('SOMETHING_NEW')).toBeNull();
+    expect(guideStepOf(null)).toBeNull();
+    expect(saudiMobile('0551234567')).toEqual({ code: 966, number: '551234567' });
+    expect(saudiMobile('+966 55 123 4567')).toEqual({ code: 966, number: '551234567' });
+    expect(saudiMobile('551234567')).toEqual({ code: 966, number: '551234567' });
+    expect(saudiMobile('0123456789')).toBeNull();
+    const pre = { business: { name: 'Co', email: 'a@b.example', timezone: 'UTC+03:00' }, phone: { displayName: 'Co' } };
+    expect(prefillSetup(pre, { number: '0551234567', website: 'co.example' })).toEqual({
+      business: { name: 'Co', email: 'a@b.example', timezone: 'UTC+03:00', address: { country: 'SA' }, website: 'https://co.example', phone: { code: 966, number: '551234567' } },
+      phone: { displayName: 'Co' },
+    });
+    expect(prefillSetup(null, {})).toEqual({});
+  });
+
+  it('settings, then WhatsApp: the number and what WhatsApp still has to approve; staff cannot change it', async () => {
+    renderAt('/settings/whatsapp', demoSource, 'ar');
+    expect(await screen.findByRole('heading', { name: ar('wa.title') })).toBeInTheDocument();
+    expect(screen.getByText(ar('wa.step.templates', { approved: 12, total: 12 }))).toBeInTheDocument();
+    expect(screen.getByText('+966551234567')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: ar('wa.disconnect') })).not.toBeInTheDocument();
   });
 
   it('a company still setting up sees a banner on every page that leads to setup', async () => {

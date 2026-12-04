@@ -36,8 +36,10 @@ export const TERMS_VERSION = '2026-11-26';
 
 const ADMINS: readonly Role[] = ['owner', 'admin'];
 export const PLANS = ['follow_up', 'legal', 'najiz'] as const;
-export const STEPS = ['company', 'owner', 'bank', 'authorization', 'rules', 'debtors'] as const;
-const NEEDED = new Set(['company', 'owner', 'authorization']);
+export const STEPS = ['company', 'owner', 'bank', 'authorization', 'whatsapp', 'rules', 'debtors'] as const;
+// The company becomes active without WhatsApp, but nothing is sent until its number works
+// (app.client_messaging_block, 0013), so the step is shown as needed. Connected at /api/whatsapp.
+const NEEDED = new Set(['company', 'owner', 'authorization', 'whatsapp']);
 const FILE_KINDS = ['cr', 'establishment_contract', 'iban_letter', 'authorization'] as const;
 type FileKind = (typeof FILE_KINDS)[number];
 /** Najiz takes PDF files only; the bank letter may also be a photo. */
@@ -164,12 +166,14 @@ export async function loadOnboarding(db: Db): Promise<OnboardingView> {
       owner_id_type: string | null; id_last4: string | null; bank_name: string | null; iban: string | null; plan: string;
       billing_period: string; billing_status: string; trial_ends_at: Date | null; authorization_signed_at: Date | null;
       setup_rules_at: Date | null; setup_debtors_later_at: Date | null; status: string; missing: string[]; debtors: string;
+      whatsapp: boolean;
     }>(
       `SELECT c.legal_name, c.cr_number, c.trade_name, c.unified_number, c.sector, c.activity, c.vat_number,
               c.owner_name, c.owner_phone, c.owner_email::text, c.owner_id_type, right(c.owner_id_number, 4) AS id_last4,
               c.bank_name, c.iban, c.plan, c.billing_period, c.billing_status, c.trial_ends_at, c.authorization_signed_at,
               c.setup_rules_at, c.setup_debtors_later_at, c.status, app.setup_missing(c.id) AS missing,
-              (SELECT count(*) FROM app.debtors)::text AS debtors
+              (SELECT count(*) FROM app.debtors)::text AS debtors,
+              EXISTS (SELECT 1 FROM app.sender_numbers n WHERE n.id = c.sender_number_id AND n.status = 'active') AS whatsapp
          FROM app.clients c
         WHERE c.id = app.current_client_id()`,
     )
@@ -193,6 +197,7 @@ export async function loadOnboarding(db: Db): Promise<OnboardingView> {
     owner: !c.missing.includes('owner'),
     bank: c.iban !== null,
     authorization: !c.missing.includes('authorization'),
+    whatsapp: c.whatsapp,
     rules: c.setup_rules_at !== null,
     debtors: debtors > 0 || c.setup_debtors_later_at !== null,
   };

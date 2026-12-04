@@ -1,6 +1,7 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { handleInbound, type InboundDeps, type InboundMessage } from '../agent/inbound.js';
+import { applyAccountChange } from '../whatsapp/connect.js';
 
 /**
  * Meta WhatsApp webhook.
@@ -32,8 +33,22 @@ interface MetaStatus {
 
 interface MetaPayload {
   object?: string;
-  entry?: { changes?: { value?: { messages?: MetaMessage[]; statuses?: MetaStatus[] } }[] }[];
+  entry?: {
+    id?: string; // the WhatsApp account (WABA) id
+    changes?: {
+      field?: string;
+      value?: {
+        messages?: MetaMessage[];
+        statuses?: MetaStatus[];
+        metadata?: { phone_number_id?: string };
+        [k: string]: unknown;
+      };
+    }[];
+  }[];
 }
+
+/** Changes about a company's WhatsApp account itself, not messages (0013). */
+const ACCOUNT_FIELDS = new Set(['message_template_status_update', 'phone_number_name_update', 'phone_number_quality_update', 'account_update']);
 
 export function verifySignature(rawBody: Buffer, header: string | undefined, appSecret: string): boolean {
   if (!header?.startsWith('sha256=')) return false;
@@ -43,7 +58,7 @@ export function verifySignature(rawBody: Buffer, header: string | undefined, app
   return timingSafeEqual(Buffer.from(given, 'hex'), Buffer.from(expected, 'hex'));
 }
 
-export function toInbound(m: MetaMessage): InboundMessage {
+export function toInbound(m: MetaMessage, toPhoneNumberId?: string): InboundMessage {
   const text =
     m.text?.body ??
     m.button?.text ??
@@ -58,6 +73,7 @@ export function toInbound(m: MetaMessage): InboundMessage {
     text,
     hasMedia: m.type === 'image' || m.type === 'document',
     receivedAt: m.timestamp ? new Date(Number(m.timestamp) * 1000) : new Date(),
+    toPhoneNumberId,
   };
 }
 
@@ -97,22 +113,37 @@ export function webhookRoutes(app: FastifyInstance, deps: InboundDeps, opts: Web
       return reply.code(400).send({ error: 'bad_json' });
     }
 
-    const stored: { id: string; kind: 'message' | 'status'; item: MetaMessage | MetaStatus }[] = [];
+    type Stored =
+      | { id: string; kind: 'message'; item: MetaMessage; to?: string }
+      | { id: string; kind: 'status'; item: MetaStatus }
+      | { id: string; kind: 'account'; waba: string; field: string; value: Record<string, unknown> };
+    const stored: Stored[] = [];
+    const store = async (eventId: string, payload: unknown) => {
+      const { rows } = await workerPool.query<{ id: string }>(
+        `INSERT INTO app.webhook_events (provider, event_id, payload) VALUES ('whatsapp', $1, $2)
+         ON CONFLICT (provider, event_id) DO NOTHING RETURNING id`,
+        [eventId, JSON.stringify(payload)],
+      );
+      return rows[0]?.id;
+    };
     for (const entry of payload.entry ?? []) {
       for (const change of entry.changes ?? []) {
-        const items: ['message' | 'status', MetaMessage | MetaStatus, string][] = [
-          ...(change.value?.messages ?? []).map((m) => ['message', m, `msg:${m.id}`] as ['message', MetaMessage, string]),
-          ...(change.value?.statuses ?? []).map(
-            (s) => ['status', s, `status:${s.id}:${s.status}`] as ['status', MetaStatus, string],
-          ),
-        ];
-        for (const [kind, item, eventId] of items) {
-          const { rows } = await workerPool.query<{ id: string }>(
-            `INSERT INTO app.webhook_events (provider, event_id, payload) VALUES ('whatsapp', $1, $2)
-             ON CONFLICT (provider, event_id) DO NOTHING RETURNING id`,
-            [eventId, JSON.stringify(item)],
-          );
-          if (rows[0]) stored.push({ id: rows[0].id, kind, item });
+        const value = change.value ?? {};
+        if (change.field && ACCOUNT_FIELDS.has(change.field) && entry.id) {
+          // No id of its own: the same change sent twice has the same digest.
+          const digest = createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 32);
+          const id = await store(`${change.field}:${entry.id}:${digest}`, { waba_id: entry.id, field: change.field, value });
+          if (id) stored.push({ id, kind: 'account', waba: entry.id, field: change.field, value });
+          continue;
+        }
+        const to = value.metadata?.phone_number_id;
+        for (const m of value.messages ?? []) {
+          const id = await store(`msg:${m.id}`, to ? { ...m, to_phone_number_id: to } : m);
+          if (id) stored.push({ id, kind: 'message', item: m, to });
+        }
+        for (const st of value.statuses ?? []) {
+          const id = await store(`status:${st.id}:${st.status}`, st);
+          if (id) stored.push({ id, kind: 'status', item: st });
         }
       }
     }
@@ -122,10 +153,13 @@ export function webhookRoutes(app: FastifyInstance, deps: InboundDeps, opts: Web
         try {
           let note: string | null = null;
           if (ev.kind === 'message') {
-            const result = await handleInbound(deps, toInbound(ev.item as MetaMessage));
+            const result = await handleInbound(deps, toInbound(ev.item, ev.to));
             note = result.status === 'unknown_sender' ? 'unknown_sender' : null;
+          } else if (ev.kind === 'status') {
+            await applyStatus(deps, ev.item);
           } else {
-            await applyStatus(deps, ev.item as MetaStatus);
+            const known = await applyAccountChange(deps, ev.waba, ev.field, ev.value);
+            note = known ? null : 'unknown_account';
           }
           await workerPool.query(`UPDATE app.webhook_events SET processed_at = now(), error = $2 WHERE id = $1`, [ev.id, note]);
         } catch (err) {

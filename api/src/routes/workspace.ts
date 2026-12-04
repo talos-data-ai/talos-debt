@@ -182,8 +182,13 @@ export function workspaceRoutes(app: FastifyInstance, deps: { pool: pg.Pool; log
   app.get('/api/templates', async (req) =>
     withTenant(pool, tenantOf(req.user!), async (db) => {
       const { rows } = await db.query(
-        `SELECT id, purpose, language, meta_template_name, approval_status, body, client_id IS NULL AS shared
-           FROM app.message_templates ORDER BY purpose, language`,
+        // The company's own copy (0013, submitted to its own WhatsApp account) over Talos's.
+        `SELECT * FROM (
+           SELECT DISTINCT ON (meta_template_name, language)
+                  id, purpose, language, meta_template_name, approval_status, body, client_id IS NULL AS shared
+             FROM app.message_templates WHERE purpose <> 'nafath_code'
+            ORDER BY meta_template_name, language, (client_id IS NULL)
+         ) t ORDER BY purpose, language`,
       );
       return { items: rows };
     }),

@@ -2,6 +2,7 @@ import type pg from 'pg';
 import type { Config } from '../config.js';
 import { withTenant, type Db, type TenantContext } from '../db.js';
 import { renderTemplate, type WhatsAppSender } from './client.js';
+import { sealFor } from './seal.js';
 
 export type ReminderPurpose = 'first_reminder' | 'follow_up' | 'final_notice';
 
@@ -24,8 +25,13 @@ export class SendBlocked extends Error {
 }
 
 /** Why a company's debtors may not be messaged now (app.client_messaging_block, migrations 0010 and 0011). */
-export type ClientBlock = 'setup_not_finished' | 'account_not_active' | 'no_authorization' | 'payment_needed' | 'trial_ended' | 'subscription_ended';
-export const CLIENT_BLOCKS: readonly ClientBlock[] = ['setup_not_finished', 'account_not_active', 'no_authorization', 'payment_needed', 'trial_ended', 'subscription_ended'];
+export type ClientBlock =
+  | 'setup_not_finished' | 'account_not_active' | 'no_authorization' | 'payment_needed' | 'trial_ended' | 'subscription_ended'
+  | 'whatsapp_not_connected';
+export const CLIENT_BLOCKS: readonly ClientBlock[] = [
+  'setup_not_finished', 'account_not_active', 'no_authorization', 'payment_needed', 'trial_ended', 'subscription_ended',
+  'whatsapp_not_connected',
+];
 /** The blocks that a payment lifts: Najiz filing stops for them too. */
 export const BILLING_BLOCKS: readonly ClientBlock[] = ['payment_needed', 'trial_ended', 'subscription_ended'];
 const BLOCK_TEXT: Record<ClientBlock, string> = {
@@ -35,6 +41,7 @@ const BLOCK_TEXT: Record<ClientBlock, string> = {
   payment_needed: 'A payment is needed before Talos can message debtors again',
   trial_ended: 'The free trial has ended. Add a card to keep going',
   subscription_ended: 'The subscription has ended. Subscribe again to keep going',
+  whatsapp_not_connected: 'Connect your company\'s WhatsApp number first (Settings, then WhatsApp)',
 };
 export function blockText(b: ClientBlock): string {
   return BLOCK_TEXT[b];
@@ -65,6 +72,7 @@ interface DebtRow {
   client_name: string;
   sender_number_id: string | null;
   sender_phone_number_id: string | null;
+  sender_is_own: boolean;
   client_block: ClientBlock | null;
 }
 
@@ -144,6 +152,7 @@ export async function sendReminder(
                 dr.id AS debtor_id, dr.full_name AS debtor_name, dr.status AS debtor_status,
                 dr.preferred_language, coalesce(c.trade_name, c.legal_name) AS client_name,
                 c.sender_number_id, sn.phone_number_id AS sender_phone_number_id,
+                coalesce(sn.client_id IS NOT NULL, false) AS sender_is_own,
                 app.client_messaging_block(c.id) AS client_block
            FROM app.debts d
            JOIN app.debtors dr ON dr.id = d.debtor_id
@@ -188,9 +197,11 @@ export async function sendReminder(
            FROM app.message_templates
           WHERE purpose = $1 AND language = ANY($2::text[])
             AND (approval_status = 'approved' OR $3)
+            -- A company's own number can only use templates Meta approved on the company's own account.
+            AND (client_id IS NOT NULL OR NOT $4)
           ORDER BY (client_id IS NULL), array_position($2::text[], language)
           LIMIT 1`,
-        [purpose, [debt.preferred_language, 'ar', 'en'], Boolean(config.WHATSAPP_DEV_TEMPLATE)],
+        [purpose, [debt.preferred_language, 'ar', 'en'], Boolean(config.WHATSAPP_DEV_TEMPLATE), debt.sender_is_own],
       )
     ).rows[0];
     if (!template) throw new SendBlocked('no_template', `No approved "${purpose}" template`);
@@ -215,13 +226,30 @@ export async function sendReminder(
       )
     ).rows[0]!;
 
-    return { debt, phone, template, params, body, messageId: message.id };
+    // The company's own number sends with the company's own token (0013).
+    const tokenEnc = debt.sender_is_own
+      ? (await db.query<{ token_enc: Buffer }>(`SELECT token_enc FROM app.whatsapp_secret($1)`, [debt.sender_number_id])).rows[0]
+          ?.token_enc ?? null
+      : null;
+
+    return { debt, phone, template, params, body, messageId: message.id, tokenEnc };
   });
 
   const phoneNumberId = config.WHATSAPP_PHONE_NUMBER_ID ?? prepared.debt.sender_phone_number_id;
   if (!phoneNumberId) {
     await markFailed(deps, ctx, prepared.messageId, 'no_sender_number');
     throw new SendBlocked('not_configured', 'This client has no active WhatsApp sender number');
+  }
+
+  // Development: WHATSAPP_PHONE_NUMBER_ID sends from Talos's test number, with Talos's token.
+  let accessToken: string | undefined;
+  if (prepared.debt.sender_is_own && !config.WHATSAPP_PHONE_NUMBER_ID) {
+    const seal = sealFor(config);
+    if (!prepared.tokenEnc || !seal) {
+      await markFailed(deps, ctx, prepared.messageId, 'no_token');
+      throw new SendBlocked('not_configured', 'The WhatsApp token of this number is missing. Connect the number again');
+    }
+    accessToken = seal.open(prepared.tokenEnc);
   }
 
   // Development overrides: own phone and Meta's test template.
@@ -233,6 +261,7 @@ export async function sendReminder(
     templateName: devName ?? prepared.template.meta_template_name,
     languageCode: devLang ?? META_LANG[prepared.template.language] ?? 'en',
     bodyParams: devName ? [] : prepared.params,
+    accessToken,
   });
 
   if (!result.ok) {

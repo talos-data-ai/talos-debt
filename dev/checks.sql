@@ -518,5 +518,101 @@ BEGIN
   RAISE NOTICE 'PASS 17: tax invoices follow their rules';
 END $$;
 
+-- ---------------------------------------------------------------------
+-- 18. Each company's own WhatsApp number (0013)
+-- ---------------------------------------------------------------------
+DO $$
+DECLARE c uuid := '11111111-1111-4111-8111-111111111111';
+        o uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        n1 uuid;
+        n2 uuid;
+        s record;
+BEGIN
+  PERFORM set_config('app.client_id', c::text, true);
+  PERFORM set_config('app.actor_type', 'user', true);
+
+  -- The API can never read or write the tokens directly, nor add a number itself.
+  BEGIN
+    PERFORM 1 FROM app.sender_secrets;
+    RAISE EXCEPTION 'CHECK 18a FAILED: the API can read WhatsApp tokens';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO app.sender_numbers (phone_number_id, waba_id, display_phone, display_name, client_id, is_shared)
+    VALUES ('CHK_DIRECT', 'W', '+966500000999', 'x', c, false);
+    RAISE EXCEPTION 'CHECK 18b FAILED: the API added a number without the function';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+
+  n1 := app.save_whatsapp_number('CHK_WABA', 'CHK_PHONE_1', '+966500000901', 'Nokhba', 'pending', false,
+                                 'active', NULL, '\x01'::bytea, '\x02'::bytea);
+  ASSERT (SELECT sender_number_id FROM app.clients WHERE id = c) = n1, 'CHECK 18c FAILED: the company does not use its new number';
+  SELECT * INTO s FROM app.whatsapp_secret(n1);
+  ASSERT s.token_enc = '\x01'::bytea AND s.pin_enc = '\x02'::bytea, 'CHECK 18d FAILED: the token was not kept';
+  ASSERT app.client_messaging_block(c) IS NULL, 'CHECK 18e FAILED: a working number still blocks messages';
+
+  -- Trying again without a token keeps the token.
+  PERFORM app.save_whatsapp_number('CHK_WABA', 'CHK_PHONE_1', '+966500000901', 'Nokhba', 'approved', false,
+                                   'active', NULL, NULL, NULL);
+  ASSERT (SELECT token_enc FROM app.whatsapp_secret(n1)) = '\x01'::bytea, 'CHECK 18f FAILED: trying again lost the token';
+
+  -- Another company: cannot see the number or its token, and cannot take it.
+  PERFORM set_config('app.client_id', o::text, true);
+  ASSERT NOT EXISTS (SELECT 1 FROM app.sender_numbers WHERE id = n1), 'CHECK 18g FAILED: another company sees the number';
+  ASSERT NOT EXISTS (SELECT 1 FROM app.whatsapp_secret(n1)), 'CHECK 18h FAILED: another company got the token';
+  BEGIN
+    PERFORM app.save_whatsapp_number('CHK_WABA', 'CHK_PHONE_1', '+966500000901', 'Other', 'pending', false,
+                                     'active', NULL, '\x03'::bytea, NULL);
+    RAISE EXCEPTION 'CHECK 18i FAILED: another company took a connected number';
+  EXCEPTION WHEN SQLSTATE 'TL010' THEN NULL;
+  END;
+
+  -- A second number replaces the first; its token is forgotten.
+  PERFORM set_config('app.client_id', c::text, true);
+  n2 := app.save_whatsapp_number('CHK_WABA', 'CHK_PHONE_2', '+966500000902', 'Nokhba', 'pending', true,
+                                 'connecting', 'Meta: try again', '\x04'::bytea, NULL);
+  ASSERT (SELECT status FROM app.sender_numbers WHERE id = n1) = 'disabled', 'CHECK 18k FAILED: the old number is still used';
+  ASSERT NOT EXISTS (SELECT 1 FROM app.whatsapp_secret(n1)), 'CHECK 18l FAILED: the old token was kept';
+  ASSERT app.client_messaging_block(c) = 'whatsapp_not_connected', 'CHECK 18m FAILED: a number still connecting may send';
+
+  -- Disconnecting forgets the token and stops messages.
+  ASSERT app.disconnect_whatsapp(), 'CHECK 18n FAILED: disconnect found nothing';
+  ASSERT NOT EXISTS (SELECT 1 FROM app.whatsapp_secret(n2)), 'CHECK 18o FAILED: the token survived disconnecting';
+  ASSERT (SELECT sender_number_id FROM app.clients WHERE id = c) IS NULL, 'CHECK 18p FAILED: the number is still in use';
+  ASSERT app.client_messaging_block(c) = 'whatsapp_not_connected', 'CHECK 18j FAILED: a company with no number may send';
+
+  RAISE NOTICE 'PASS 18: each company''s WhatsApp number follows its rules';
+END $$;
+
+-- ---------------------------------------------------------------------
+-- 19. Where companies stopped in Meta's sign-up window (0013)
+-- ---------------------------------------------------------------------
+DO $$
+DECLARE c uuid := '11111111-1111-4111-8111-111111111111';
+        o uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+BEGIN
+  PERFORM set_config('app.client_id', c::text, true);
+  INSERT INTO app.whatsapp_signup_stops (client_id, outcome, step) VALUES (c, 'cancelled', 'PHONE_NUMBER_VERIFICATION');
+  BEGIN
+    UPDATE app.whatsapp_signup_stops SET step = 'X';
+    RAISE EXCEPTION 'CHECK 19a FAILED: the API changed a sign-up stop';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    INSERT INTO app.whatsapp_signup_stops (client_id, outcome, step) VALUES (c, 'cancelled', 'not a step; drop table');
+    RAISE EXCEPTION 'CHECK 19b FAILED: a step that is not Meta''s name was saved';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  PERFORM set_config('app.client_id', o::text, true);
+  ASSERT NOT EXISTS (SELECT 1 FROM app.whatsapp_signup_stops), 'CHECK 19c FAILED: another company sees the stops';
+  BEGIN
+    INSERT INTO app.whatsapp_signup_stops (client_id, outcome) VALUES (c, 'error');
+    RAISE EXCEPTION 'CHECK 19d FAILED: a stop was saved for another company';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  RAISE NOTICE 'PASS 19: sign-up stops are kept per company and never changed';
+END $$;
+
 ROLLBACK;
 \echo 'All database checks passed.'
+

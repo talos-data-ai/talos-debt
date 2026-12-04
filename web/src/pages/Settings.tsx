@@ -7,9 +7,10 @@ import { Empty, ErrorState, Initials, Loading } from '../components/bits';
 import { Dialog, Field, FormError, errorText, useToast } from '../components/ui';
 import { useI18n, type MessageKey } from '../i18n';
 import { BillingTab } from './Billing';
+import { WhatsAppPanel } from './WhatsApp';
 
-type Tab = 'rules' | 'team' | 'templates' | 'billing';
-const ALL_TABS: Tab[] = ['rules', 'team', 'templates', 'billing'];
+type Tab = 'rules' | 'whatsapp' | 'team' | 'templates' | 'billing';
+const ALL_TABS: Tab[] = ['rules', 'whatsapp', 'team', 'templates', 'billing'];
 const ROLES: Role[] = ['owner', 'admin', 'staff', 'viewer'];
 /** Saudi working week first: Sunday to Saturday. */
 const DAYS = [0, 1, 2, 3, 4, 5, 6];
@@ -54,7 +55,7 @@ export function SettingsPage() {
         ))}
       </div>
       <div role="tabpanel" id={`spanel-${tab}`} aria-labelledby={`stab-${tab}`} className="tab-panel">
-        {tab === 'rules' ? <RulesForm /> : tab === 'team' ? <Team /> : tab === 'billing' ? <BillingTab /> : <Templates />}
+        {tab === 'rules' ? <RulesForm /> : tab === 'whatsapp' ? <WhatsAppPanel /> : tab === 'team' ? <Team /> : tab === 'billing' ? <BillingTab /> : <Templates />}
       </div>
     </div>
   );

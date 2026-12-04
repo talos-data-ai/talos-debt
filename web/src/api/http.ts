@@ -127,6 +127,17 @@ export const httpSource: DataSource = {
     return { debtorId: res.debtor.id };
   },
 
+  whatsapp: () => request('GET', '/api/whatsapp'),
+  connectWhatsApp: (input) => request('POST', '/api/whatsapp/connect', input),
+  retryWhatsApp: () => request('POST', '/api/whatsapp/retry', {}),
+  disconnectWhatsApp: () => request('POST', '/api/whatsapp/disconnect', {}),
+  recordWhatsAppStop: async (stop) => {
+    await request('POST', '/api/whatsapp/stops', {
+      outcome: stop.outcome,
+      ...(stop.step ? { step: stop.step } : {}),
+      ...(stop.message ? { message: stop.message.slice(0, 300) } : {}),
+    });
+  },
   billing: () => request('GET', '/api/billing'),
   tokenizeCard: async (gateway, card) => {
     const body = { ...card, callback_url: gateway.callback_url, metadata: gateway.metadata };

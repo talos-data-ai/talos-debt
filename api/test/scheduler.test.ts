@@ -36,7 +36,16 @@ const SURESH_DEBT = '66666666-6666-4666-8666-000000000005'; // partly paid, 1000
 const SURESH_DEBTOR = '33333333-3333-4333-8333-000000000005';
 
 // Riyadh is UTC+3 all year.
-const riyadh = (day: string, time: string) => new Date(`${day}T${time}:00+03:00`);
+/**
+ * The tests were written for the week of Sunday 6 December 2026. The seed dates its rows from
+ * the real date (now()), so the whole week moves forward by whole weeks until it is at least
+ * 3 days ahead of today: the dates below stay readable and the weekdays stay the same.
+ */
+const WEEK_MS = 7 * 86_400_000;
+const SHIFT_WEEKS = Math.max(0, Math.ceil((Date.now() + 3 * 86_400_000 - Date.parse('2026-12-06T10:00:00+03:00')) / WEEK_MS));
+/** A date of the written week, moved to the week the tests run in. */
+const day = (d: string) => new Date(Date.parse(`${d}T00:00:00Z`) + SHIFT_WEEKS * WEEK_MS).toISOString().slice(0, 10);
+const riyadh = (d: string, time: string) => new Date(`${day(d)}T${time}:00+03:00`);
 const SUNDAY_10 = riyadh('2026-12-06', '10:00');
 
 const RULES = {
@@ -117,6 +126,11 @@ beforeEach(async () => {
   sender = new FakeSender();
   // The seed templates are drafts; treat them as approved by Meta.
   await q(`UPDATE app.message_templates SET approval_status = 'approved' WHERE client_id IS NULL`);
+  // The seed dates replies from today's real date, while these tests run on a fixed clock: keep
+  // seed replies well before it, so the tests do not change with the day they run on.
+  await q(`UPDATE app.debts SET last_reply_at = least(last_reply_at, $1::timestamptz - interval '30 days') WHERE last_reply_at IS NOT NULL`, [
+    SUNDAY_10,
+  ]);
 });
 
 afterEach(async () => {
@@ -144,7 +158,7 @@ describe('working hours and dates', () => {
     // Thursday + 2 days = Saturday, so Sunday 09:00.
     expect(afterDays(riyadh('2026-12-10', '15:00'), 2, RULES)).toEqual(riyadh('2026-12-13', '09:00'));
     // Local date, not UTC date: 01:00 in Riyadh is still the day before in UTC.
-    expect(localDate(riyadh('2026-12-07', '01:00'), 'Asia/Riyadh')).toBe('2026-12-07');
+    expect(localDate(riyadh('2026-12-07', '01:00'), 'Asia/Riyadh')).toBe(day('2026-12-07'));
     expect(zonedTime('2026-12-07', '10:00', 'Asia/Riyadh').toISOString()).toBe('2026-12-07T07:00:00.000Z');
     expect(weekday('2026-12-06')).toBe(0);
     expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
@@ -264,7 +278,7 @@ describe('stop rules at the moment of sending', () => {
     await autoSend(true);
     await q(`UPDATE app.debts SET status = 'paused' WHERE id = $1`, [IMRAN_DEBT]);
     await q(`UPDATE app.debtors SET status = 'do_not_contact' WHERE id = '33333333-3333-4333-8333-000000000003'`);
-    await q(`UPDATE app.debts SET paused_until = '2026-12-20' WHERE id = $1`, [SURESH_DEBT]);
+    await q(`UPDATE app.debts SET paused_until = $2 WHERE id = $1`, [SURESH_DEBT, day('2026-12-20')]);
     const result = await makeScheduler().tick({ plan: false });
     expect(sender.templates).toHaveLength(0);
     expect(result.ran.map((r) => r.outcome)).toEqual(
@@ -498,12 +512,12 @@ describe('promise checks (2.3)', () => {
     );
 
   it('every open promise gets a check on the morning after the grace day', async () => {
+    // A clock after the promise, whatever day the tests run on (the seed dates it from the real date).
+    const d = await afterPromise();
     const plan = await planTasks({ pool, workerPool: worker, now: () => clock });
     expect(plan.promiseChecks).toBe(1);
-    const p = (await q<{ d: string }>(`SELECT promised_date::text AS d FROM app.promises WHERE debt_id = $1`, [FAHAD_DEBT]))[0]!;
-    // Today's real date + 2 is in the past for the fake clock, so the check is due now.
     expect((await tasksOf(FAHAD_DEBT))[0]).toMatchObject({ task_type: 'promise_check', status: 'pending' });
-    expect(p.d < localDate(clock, 'Asia/Riyadh')).toBe(true);
+    expect(d < localDate(clock, 'Asia/Riyadh')).toBe(true);
   });
 
   it('a broken promise alerts staff and restarts reminders', async () => {
@@ -578,7 +592,7 @@ describe('promise checks (2.3)', () => {
 
   it('no reminder goes out while a promise is open', async () => {
     await autoSend(true);
-    await q(`INSERT INTO app.promises (client_id, debt_id, promised_date) VALUES ($1, $2, '2026-12-10')`, [CLIENT, SURESH_DEBT]);
+    await q(`INSERT INTO app.promises (client_id, debt_id, promised_date) VALUES ($1, $2, $3)`, [CLIENT, SURESH_DEBT, day('2026-12-10')]);
     await makeScheduler().tick({ plan: false });
     expect((await tasksOf(SURESH_DEBT))[0]).toMatchObject({ status: 'skipped', skip_reason: 'promise_pending' });
     expect(sender.templates).toHaveLength(2); // Imran and Rahim
@@ -644,7 +658,7 @@ describe('daily summary (2.5)', () => {
     await makeScheduler().tick({ plan: false });
     const summary = (await notifications(true)).find((n) => n.target_table === 'daily_summary')!;
     expect(summary.kind).toBe('system');
-    expect(summary.title).toMatch(/^Daily summary for 2026-12-06: .*1 payment to review, 3 reminders waiting for your approval$/);
+    expect(summary.title).toMatch(new RegExp(`^Daily summary for ${day('2026-12-06')}: .*1 payment to review, 3 reminders waiting for your approval$`));
   });
 });
 

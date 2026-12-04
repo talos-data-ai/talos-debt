@@ -78,8 +78,10 @@ beforeAll(async () => {
   worker = createPool(WORKER_URL);
   admin = new pgLib.Pool({ connectionString: ADMIN_URL });
   await admin.query(
-    `INSERT INTO app.clients (id, legal_name, cr_number, owner_name, owner_phone, owner_email, status, authorization_signed_at)
-     VALUES ($1, 'Other Billing Client', '0000000088', 'Other', '+966500000288', 'p3@test.example', 'active', now())`,
+    // With Talos's shared test number, so only billing decides whether it may send.
+    `INSERT INTO app.clients (id, legal_name, cr_number, owner_name, owner_phone, owner_email, status, authorization_signed_at, sender_number_id)
+     VALUES ($1, 'Other Billing Client', '0000000088', 'Other', '+966500000288', 'p3@test.example', 'active', now(),
+             (SELECT id FROM app.sender_numbers WHERE is_shared LIMIT 1))`,
     [OTHER_CLIENT],
   );
   await admin.query(
