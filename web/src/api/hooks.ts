@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext } from 'react';
 import type { DataSource, DebtQuery, DisputeDecision, PaymentInput } from './source';
-import type { ApproveFilingInput, InvoiceDetailsInput, WhatsAppSignup, WhatsAppStop, NajizUploadKind, DocType, FollowUpRules, LegalStatusInput, NajizDetailsInput, NewDebtorInput, OnboardingFileKind, OnboardingInput, User } from './types';
+import type { ApproveFilingInput, InvoiceDetailsInput, WhatsAppSignup, WhatsAppStop, NajizUploadKind, DocType, FollowUpRules, LegalStatusInput, NajizDetailsInput, NewDebtorInput, OnboardingFileKind, OnboardingInput, User, PlanKey, BillingPeriod } from './types';
 
 export const SourceContext = createContext<DataSource | null>(null);
 
@@ -166,5 +166,7 @@ export const useDisconnectWhatsApp = () => useAction((s, _: void) => s.disconnec
 export const useRecordWhatsAppStop = () => useAction((s, stop: WhatsAppStop) => s.recordWhatsAppStop(stop), ['whatsapp']);
 export const usePayNow = () => useAction((s, _: void) => s.payNow(), BILLING_VIEWS);
 export const useSetCancel = () => useAction((s, cancel: boolean) => s.setCancel(cancel), BILLING_VIEWS);
+export const useChangePlan = () =>
+  useAction((s, c: { plan: PlanKey; period: BillingPeriod }) => s.changePlan(c.plan, c.period), [...BILLING_VIEWS, 'invoices', 'legal', 'legalCase']);
 export const useSaveInvoiceDetails = () =>
   useAction((s, input: InvoiceDetailsInput) => s.saveInvoiceDetails(input), [...BILLING_VIEWS, 'invoices']);

@@ -291,6 +291,8 @@ describe('size', () => {
       rows.push({ id_number: id, full_name: `Bulk Courier ${i}`, phone_1: phone, amount: 50, reason: 'Bulk damages',
         instrument_type: NAFITH, instrument_reference: `BULK-${i}` });
     }
+    // A company with this many debtors has its own deal with Talos (7.7): the plan's 250 is raised.
+    await t.admin.query(`UPDATE app.clients SET debtor_limit = 5000 WHERE id = '11111111-1111-4111-8111-111111111111'`);
     const started = Date.now();
     const imp = (await upload(await fillTemplate(rows))).json().import;
     expect(imp.status).toBe('ready');

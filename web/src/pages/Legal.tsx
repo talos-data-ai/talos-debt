@@ -3,7 +3,8 @@ import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useLegal, useSource } from '../api/hooks';
 import type { LegalRow, LegalStage } from '../api/types';
-import { useCanEdit } from '../components/actions';
+import { useCanEdit, usePlan } from '../components/actions';
+import { PlanNotice } from '../components/PlanNotice';
 import { Empty, ErrorState, Initials, Loading, Money } from '../components/bits';
 import { NajizCheckDialog, NajizFilingDialog } from '../components/NajizFiling';
 import { useI18n, type MessageKey } from '../i18n';
@@ -52,6 +53,9 @@ export function LegalPage() {
   const navigate = useNavigate();
   const legal = useLegal();
   const canEdit = useCanEdit();
+  // Plans (7.7): filing and status checks on Najiz are the Najiz plan.
+  const plan = usePlan();
+  const canFile = canEdit && plan.najiz;
   const source = useSource();
   const rows = legal.data ?? [];
   const toFile = rows.filter((r) => BEFORE_FILING.includes(r.stage));
@@ -83,7 +87,7 @@ export function LegalPage() {
           <h1 className="page-title">{t('legal.title')}</h1>
           <p className="page-sub">{t('legal.lead')}</p>
         </div>
-        {canEdit && tab === 'filed' && toCheck.length > 0 && (
+        {canFile && tab === 'filed' && toCheck.length > 0 && (
           <div className="page-actions">
             <button type="button" className="btn btn-primary" onClick={() => setChecking(true)}>
               <RefreshCw size={17} aria-hidden="true" />
@@ -91,7 +95,7 @@ export function LegalPage() {
             </button>
           </div>
         )}
-        {canEdit && tab === 'file' && approved.length > 0 && (
+        {canFile && tab === 'file' && approved.length > 0 && (
           <div className="page-actions">
             <button type="button" className="btn btn-primary" disabled={toFileNow.length === 0} onClick={() => setFiling(toFileNow)}>
               <Landmark size={17} aria-hidden="true" />
@@ -100,6 +104,8 @@ export function LegalPage() {
           </div>
         )}
       </header>
+
+      {!plan.legal ? <PlanNotice needed="legal" /> : !plan.najiz && (approved.length > 0 || toCheck.length > 0) && <PlanNotice needed="najiz" />}
 
       <div className="legal-top">
         <ol className="legal-how" aria-label={t('legal.how')}>
@@ -158,7 +164,7 @@ export function LegalPage() {
           ) : (
             <ToFileTable
               rows={toFile}
-              canEdit={canEdit}
+              canEdit={canFile}
               chosen={chosen}
               onToggle={(id) => {
                 const n = new Set(chosen);

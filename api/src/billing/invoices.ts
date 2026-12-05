@@ -123,7 +123,11 @@ export function saudiTime(d: Date): { date: string; time: string } {
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour}:${p.minute}:${p.second}` };
 }
 
-export function itemName(plan: Plan, period: Period): string {
+export function itemName(plan: Plan, period: Period, reason?: string): string {
+  if (reason === 'upgrade') {
+    // Moving to a bigger plan during a paid period (7.7): the difference, for the rest of the period.
+    return `ترقية اشتراك تالوس لتحصيل الديون إلى باقة ${PLAN.ar[plan]} لبقية الفترة المدفوعة | Talos Debt Collection upgrade to the ${PLAN.en[plan]} plan for the rest of the paid period`;
+  }
   return `اشتراك تالوس لتحصيل الديون، باقة ${PLAN.ar[plan]}، ${PERIOD.ar[period]} | Talos Debt Collection subscription, ${PLAN.en[plan]} plan, ${PERIOD.en[period]}`;
 }
 
@@ -206,8 +210,8 @@ export async function invoiceCharge(deps: BillingDeps, clientId: string, chargeI
   const out = await withTenant(deps.pool, { clientId, actorType: 'system' }, async (db): Promise<IssueOutcome> => {
     // Locking the charge makes two workers wait for each other here.
     const ch = (
-      await db.query<{ id: string; plan: Plan; billing_period: Period; amount: string; vat_amount: string; period_start: Date; period_end: Date; finished_at: Date }>(
-        `SELECT id, plan, billing_period, amount, vat_amount, period_start, period_end, finished_at
+      await db.query<{ id: string; plan: Plan; billing_period: Period; reason: string; amount: string; vat_amount: string; period_start: Date; period_end: Date; finished_at: Date }>(
+        `SELECT id, plan, billing_period, reason, amount, vat_amount, period_start, period_end, finished_at
            FROM app.billing_charges WHERE id = $1 AND status = 'paid' FOR UPDATE`,
         [chargeId],
       )
@@ -241,7 +245,7 @@ export async function invoiceCharge(deps: BillingDeps, clientId: string, chargeI
       db,
       {
         kind: 'invoice', chargeId, original: null, reason: null, supplyStart: start, supplyEnd: end < start ? start : end,
-        buyer: buyerParty(b), itemName: itemName(ch.plan, ch.billing_period), net, vat, total: ch.amount,
+        buyer: buyerParty(b), itemName: itemName(ch.plan, ch.billing_period, ch.reason), net, vat, total: ch.amount,
       },
       now,
     );
@@ -346,9 +350,9 @@ export async function creditRefund(deps: BillingDeps, clientId: string, chargeId
   const out = await withTenant(deps.pool, { clientId, actorType: 'system' }, async (db): Promise<CreditOutcome> => {
     await db.query(`SELECT 1 FROM app.billing_charges WHERE id = $1 FOR UPDATE`, [chargeId]);
     const inv = (
-      await db.query<{ id: string; number: string; buyer: Party; supply_start: string; supply_end: string; plan: Plan; billing_period: Period }>(
+      await db.query<{ id: string; number: string; buyer: Party; supply_start: string; supply_end: string; plan: Plan; billing_period: Period; reason: string }>(
         `SELECT i.id, i.number, i.buyer, to_char(i.supply_start, 'YYYY-MM-DD') AS supply_start, to_char(i.supply_end, 'YYYY-MM-DD') AS supply_end,
-                ch.plan, ch.billing_period
+                ch.plan, ch.billing_period, ch.reason
            FROM app.invoices i JOIN app.billing_charges ch ON ch.id = i.charge_id
           WHERE i.charge_id = $1 AND i.kind = 'invoice' AND i.status IN ('generated', 'cleared')`,
         [chargeId],
@@ -373,7 +377,7 @@ export async function creditRefund(deps: BillingDeps, clientId: string, chargeId
         kind: 'credit_note', chargeId, original: { id: inv.id, number: inv.number },
         reason: `استرداد مبلغ من الاشتراك | Refund of subscription payment (${inv.number})`,
         supplyStart: inv.supply_start, supplyEnd: inv.supply_end, buyer: inv.buyer,
-        itemName: itemName(inv.plan, inv.billing_period),
+        itemName: itemName(inv.plan, inv.billing_period, inv.reason),
         net: fromHalalas(split.net), vat: fromHalalas(split.vat), total: fromHalalas(due),
       },
       now,

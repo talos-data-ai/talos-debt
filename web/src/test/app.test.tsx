@@ -1091,6 +1091,8 @@ describe('sign-up and onboarding (7.5)', () => {
     // Authorization: the letter to sign is a Word file to download.
     await user.click(screen.getByRole('button', { name: new RegExp(en('welcome.step.authorization')) }));
     expect(await screen.findByRole('link', { name: en('welcome.authDownload') })).toHaveAttribute('download', 'authorization-letter.docx');
+    // The owner's letter comes with the company's details already in it (7.5c).
+    expect(screen.getByText(en('welcome.auth1Filled'))).toBeInTheDocument();
 
     // WhatsApp: the company says whether the number stays on the Business app, then Meta's window opens.
     await user.click(screen.getByRole('button', { name: new RegExp(en('welcome.step.whatsapp')) }));
@@ -1317,5 +1319,137 @@ describe('billing (7.6)', () => {
     expect(notificationText(n, (k, v) => translate('en', k, v))).toBe(en('note.billing_paid', { amount: '1,150' }));
     expect(notificationText(n, (k, v) => translate('ar', k, v))).toBe(ar('note.billing_paid', { amount: '1,150' }));
     expect(notificationLink(n)).toBe('/settings/billing');
+  });
+});
+
+describe('plans (7.7)', () => {
+  const money = (tr: typeof en, amount: string) => tr('money.amount', { amount });
+  const after = () => demoBilling.set('active', false);
+
+  for (const lang of ['en', 'ar'] as const) {
+    const tr = lang === 'en' ? en : ar;
+    it(`the billing page shows the active debtors the plan covers (${lang})`, async () => {
+      demoBilling.set('active');
+      renderAt('/settings/billing', demoSource, lang);
+      const b = demoBilling.state;
+      const text = tr('billing.debtors', { count: b.active_debtors, limit: 250 });
+      expect(await screen.findByText(text)).toBeInTheDocument();
+      const meter = screen.getByRole('meter', { name: text });
+      expect(meter).toHaveAttribute('aria-valuenow', String(b.active_debtors));
+      expect(meter).toHaveAttribute('aria-valuemax', '250');
+      expect(screen.getByText(tr('billing.debtorsNote', { limit: 250 }))).toBeInTheDocument();
+      after();
+    });
+  }
+
+  it('during the trial, a new plan starts at once and nothing is charged before the trial ends', async () => {
+    demoBilling.set('trial');
+    const user = userEvent.setup();
+    renderAt('/settings/billing');
+    await user.click(await screen.findByRole('button', { name: en('billing.changePlan') }));
+    const dialog = await screen.findByRole('dialog', { name: en('plan.change.title') });
+    expect(within(dialog).getByText(en('plan.change.current'), { selector: '.plan-card-state' })).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('radio', { name: en('plan.follow_up') }));
+    expect(within(dialog).getAllByText(/^Starts now\. Nothing is charged before/)).toHaveLength(2);
+    await user.click(within(dialog).getByRole('button', { name: en('plan.change.confirmNow', { plan: en('plan.follow_up') }) }));
+    expect(await screen.findByText(en('plan.change.doneNow', { plan: en('plan.follow_up') }))).toBeInTheDocument();
+    expect(demoBilling.state.plan).toBe('follow_up');
+    expect(await screen.findByRole('heading', { name: en('billing.planName', { plan: en('plan.follow_up') }) })).toBeInTheDocument();
+    after();
+  });
+
+  it('during a paid period, a smaller plan waits for the renewal, and can be taken back (Arabic)', async () => {
+    demoBilling.set('active');
+    const user = userEvent.setup();
+    renderAt('/settings/billing', demoSource, 'ar');
+    await user.click(await screen.findByRole('button', { name: ar('billing.changePlan') }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('radio', { name: ar('plan.legal') }));
+    // A smaller plan: what the current plan adds stops when the change starts.
+    expect(within(dialog).getByText(ar('plan.change.less'))).toBeInTheDocument();
+    const confirm = within(dialog).getAllByRole('button').find((x) => x.textContent?.startsWith('التغيير في'))!;
+    await user.click(confirm);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(demoBilling.state).toMatchObject({ plan: 'najiz', next_plan: 'legal', next_billing_period: 'monthly' });
+    // The renewal line shows what the renewal will cost: the Legal plan's price.
+    await waitFor(() => expect(document.querySelector('.billing-lines')).toHaveTextContent('80.50'));
+    const keep = await screen.findByRole('button', { name: ar('billing.keepPlan', { plan: ar('plan.najiz') }) });
+    await user.click(keep);
+    expect(await screen.findByText(ar('plan.change.kept', { plan: ar('plan.najiz') }))).toBeInTheDocument();
+    expect(demoBilling.state.next_plan).toBeNull();
+    after();
+  });
+
+  it('a bigger plan during a paid period starts now, paying only the days left', async () => {
+    demoBilling.set('active', true, 'legal');
+    const due = demoBilling.state.options.find((o) => o.plan === 'najiz' && o.period === 'monthly')!.due_now!;
+    expect(due).toBeTruthy();
+    const user = userEvent.setup();
+    renderAt('/settings/billing');
+    await user.click(await screen.findByRole('button', { name: en('billing.changePlan') }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('radio', { name: en('plan.najiz') }));
+    expect(
+      within(dialog).getByText(en('plan.change.upgrade', { due: money(en, due.amount), last4: '1010', amount: money(en, '115.00') })),
+    ).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: en('plan.change.confirmPay', { amount: money(en, due.amount) }) }));
+    expect(await screen.findByText(en('plan.change.doneNow', { plan: en('plan.najiz') }))).toBeInTheDocument();
+    expect(demoBilling.state.plan).toBe('najiz');
+    expect(await screen.findByText(`${en('billing.charge.upgrade')}: ${en('plan.najiz')}`)).toBeInTheDocument();
+    after();
+  });
+
+  it('there is no plan change while the subscription is cancelled', async () => {
+    demoBilling.set('cancelling');
+    renderAt('/settings/billing');
+    expect(await screen.findByRole('button', { name: en('billing.keep') })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: en('billing.changePlan') })).not.toBeInTheDocument();
+    after();
+  });
+
+  it('on Follow-up, the legal file can be read but not acted on, and the owner is shown the way to plans', async () => {
+    demoBilling.set('active', true, 'follow_up');
+    renderAt('/legal');
+    expect(await screen.findByText('Bilal Ahmed')).toBeInTheDocument();
+    expect(screen.getByText(en('plan.needed.legal'))).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: en('plan.needed.see') })).toHaveAttribute('href', '/settings/billing');
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: en('legal.fileSelected', { count: 1 }) })).not.toBeInTheDocument();
+    after();
+  });
+
+  it('on Follow-up, a case cannot be approved (Arabic, staff are told to ask)', async () => {
+    demoBilling.set('active', false, 'follow_up');
+    const fahad = (await demoSource.legal()).find((r) => r.stage === 'to_approve')!;
+    renderAt(`/legal/case/${fahad.debt_id}`, withRole('staff'), 'ar');
+    expect(await screen.findByText(ar('plan.needed.ask'), { exact: false })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: ar('case.approve') })).not.toBeInTheDocument();
+    after();
+  });
+
+  it('on Legal, approving works but filing on Najiz is the Najiz plan', async () => {
+    demoBilling.set('active', true, 'legal');
+    renderAt('/legal');
+    expect(await screen.findByText(en('plan.needed.najiz'))).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: en('legal.fileSelected', { count: 1 }) })).not.toBeInTheDocument();
+    after();
+  });
+
+  it('a refusal for the plan or its limit says so in plain words', () => {
+    const t = (k: Parameters<typeof translate>[1], v?: Record<string, string | number>) => translate('ar', k, v);
+    expect(errorText(new ApiError(409, 'debtor_limit', 'x', [], { limit: 250, active: 250 }), t)).toBe(ar('error.debtor_limit', { limit: 250 }));
+    expect(errorText(new ApiError(402, 'plan_needed', 'x', [], { plan: 'najiz' }), t)).toBe(ar('error.plan_needed', { plan: ar('plan.najiz') }));
+    expect(errorText(new ApiError(409, 'custom_plan', 'x'), t)).toBe(ar('error.custom_plan'));
+    const n = { id: 'p1', kind: 'system' as const, title: 'x', target_table: 'billing', target_id: null, read_at: null, created_at: '2026-12-06T10:00:00Z', data: { event: 'plan_changed' as const, plan: 'najiz' as const } };
+    expect(notificationText(n, (k, v) => translate('en', k, v))).toBe(en('note.plan_changed', { plan: en('plan.najiz') }));
+    expect(notificationLink(n)).toBe('/settings/billing');
+  });
+});
+
+describe('the authorization letter (7.5c)', () => {
+  it('owners and admins download it filled in from the API; others get the blank one', async () => {
+    const { httpSource } = await import('../api/http');
+    expect(httpSource.authorizationLetterUrl()).toBe('/api/onboarding/authorization-letter');
+    expect(httpSource.authorizationTemplateUrl()).not.toContain('/api/');
   });
 });

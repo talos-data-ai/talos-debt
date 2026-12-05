@@ -375,11 +375,12 @@ function BankStep({ o, canEdit, onDone }: { o: Onboarding; canEdit: boolean; onD
 function AuthorizationStep({ o, canEdit, onDone }: { o: Onboarding; canEdit: boolean; onDone: () => void }) {
   const { t } = useI18n();
   const source = useSource();
-  const url = source.authorizationTemplateUrl();
+  // Owners and admins get the letter with the company's details filled in (7.5c); others the blank one.
+  const url = canEdit ? source.authorizationLetterUrl() : source.authorizationTemplateUrl();
   return (
     <div className="setup-form">
       <ol className="setup-how">
-        <li>{t('welcome.auth1')}</li>
+        <li>{t(canEdit ? 'welcome.auth1Filled' : 'welcome.auth1')}</li>
         <li>{t('welcome.auth2')}</li>
         <li>{t('welcome.auth3')}</li>
       </ol>

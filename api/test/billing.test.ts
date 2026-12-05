@@ -77,6 +77,8 @@ beforeAll(async () => {
   pool = createPool(API_URL);
   worker = createPool(WORKER_URL);
   admin = new pgLib.Pool({ connectionString: ADMIN_URL });
+  // The prices below are worked out for the Legal plan (the sample company is on Najiz).
+  await admin.query(`UPDATE app.clients SET plan = 'legal' WHERE id = $1`, [CLIENT]);
   await admin.query(
     // With Talos's shared test number, so only billing decides whether it may send.
     `INSERT INTO app.clients (id, legal_name, cr_number, owner_name, owner_phone, owner_email, status, authorization_signed_at, sender_number_id)
@@ -239,7 +241,10 @@ describe('when a payment fails', () => {
     expect(c.billing_status).toBe('unpaid');
     expect(c.next_charge_at.getTime()).toBe(clock.getTime() + DAY);
     expect(await block()).toBe('payment_needed');
+    // On the Najiz plan, filing is refused for the payment.
+    await setClient(`plan = 'najiz'`);
     const najiz = await inject('POST', '/api/najiz/runs', { debt_ids: ['66666666-6666-4666-8666-000000000003'] });
+    await setClient(`plan = 'legal'`);
     expect(najiz.statusCode).toBe(402);
     expect(najiz.json().error).toBe('payment_needed');
     const mail = mailer.take();
