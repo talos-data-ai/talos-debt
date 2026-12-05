@@ -613,6 +613,36 @@ BEGIN
   RAISE NOTICE 'PASS 19: sign-up stops are kept per company and never changed';
 END $$;
 
+-- ---------------------------------------------------------------------
+-- 20. Staff take over a conversation (0016)
+-- ---------------------------------------------------------------------
+DO $$
+DECLARE c uuid := '11111111-1111-4111-8111-111111111111';
+        o uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        d uuid := '33333333-3333-4333-8333-000000000003';
+        u uuid := '22222222-2222-4222-8222-000000000002';
+BEGIN
+  PERFORM set_config('app.client_id', c::text, true);
+  UPDATE app.debtors SET agent_paused_at = now(), agent_paused_by = u WHERE id = d;
+  ASSERT (SELECT agent_paused_by FROM app.debtors WHERE id = d) = u, 'CHECK 20a FAILED: takeover not saved';
+  BEGIN
+    UPDATE app.debtors SET agent_paused_at = NULL WHERE id = d;
+    RAISE EXCEPTION 'CHECK 20b FAILED: a takeover by someone was saved with no time';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE app.debtors SET agent_paused_by = 'cccccccc-cccc-4ccc-8ccc-000000000001' WHERE id = d;
+    RAISE EXCEPTION 'CHECK 20c FAILED: a person of another company took over';
+  EXCEPTION WHEN foreign_key_violation THEN NULL;
+  END;
+  UPDATE app.debtors SET agent_paused_at = NULL, agent_paused_by = NULL WHERE id = d;
+  PERFORM set_config('app.client_id', o::text, true);
+  UPDATE app.debtors SET agent_paused_at = now() WHERE id = d;
+  PERFORM set_config('app.client_id', c::text, true);
+  ASSERT (SELECT agent_paused_at FROM app.debtors WHERE id = d) IS NULL, 'CHECK 20d FAILED: another company took over a conversation';
+  RAISE NOTICE 'PASS 20: staff take over only their own company''s conversations';
+END $$;
+
 ROLLBACK;
 \echo 'All database checks passed.'
 

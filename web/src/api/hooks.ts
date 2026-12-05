@@ -74,6 +74,11 @@ export const useTemplates = () => {
   return useQuery({ queryKey: ['templates'], queryFn: () => s.templates(), staleTime: 5 * 60_000 });
 };
 
+export const useConversation = (debtorId: string) => {
+  const s = useSource();
+  return useQuery({ queryKey: ['conversation', debtorId], queryFn: () => s.conversation(debtorId) });
+};
+
 export const useLegal = () => {
   const s = useSource();
   return useQuery({ queryKey: ['legal'], queryFn: () => s.legal() });
@@ -114,6 +119,10 @@ export const useResolveDispute = () => useAction((s, a: { id: string; decision: 
 export const useSendReminder = () =>
   useAction((s, a: { debtId: string; purpose?: 'first_reminder' | 'follow_up' | 'final_notice' }) => s.sendReminder(a.debtId, a.purpose));
 export const usePauseDebt = () => useAction((s, a: { debtId: string; reason: string; until?: string }) => s.pauseDebt(a.debtId, a.reason, a.until));
+export const useReplyToDebtor = () =>
+  useAction((s, a: { debtorId: string; text: string }) => s.replyToDebtor(a.debtorId, a.text), ['debtor', 'conversation', 'notifications']);
+export const useSetAssistant = () =>
+  useAction((s, a: { debtorId: string; on: boolean }) => s.setAssistant(a.debtorId, a.on), ['conversation']);
 export const useResumeDebt = () => useAction((s, debtId: string) => s.resumeDebt(debtId));
 export const useRecordPayment = () => useAction((s, a: { debtId: string; input: PaymentInput }) => s.recordPayment(a.debtId, a.input));
 export const useMarkRead = () => useAction((s, ids: string[] | 'all') => s.markRead(ids), ['notifications']);

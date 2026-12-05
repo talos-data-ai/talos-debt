@@ -1,4 +1,4 @@
-import type {
+import type { Conversation,
   ApproveFilingInput, NajizUploadKind, LegalCaseDetail, LegalRow, LegalStatusInput, NajizDetailsInput, NajizRun,
   Approvals, DebtorDetail, DebtPage, DebtStatus, FollowUpRules, ImportReport, Me, NewDebtorInput, Notification, Summary,
   DocType, DocumentInfo, Task, Template, Totals, User, WaitingReminders,
@@ -69,6 +69,12 @@ export interface DataSource {
   resolveDispute(id: string, decision: DisputeDecision): Promise<{ debt_status: DebtStatus }>;
   sendReminder(debtId: string, purpose?: 'first_reminder' | 'follow_up' | 'final_notice'): Promise<void>;
   pauseDebt(debtId: string, reason: string, until?: string): Promise<void>;
+  /** Who answers this debtor, and whether a reply by hand can go out now (1.15). */
+  conversation(debtorId: string): Promise<Conversation>;
+  /** Send a reply typed by staff; it takes the conversation over. */
+  replyToDebtor(debtorId: string, text: string): Promise<void>;
+  /** on = false: take over (the assistant stops answering); on = true: hand back. */
+  setAssistant(debtorId: string, on: boolean): Promise<Conversation>;
   resumeDebt(debtId: string): Promise<void>;
   recordPayment(debtId: string, input: PaymentInput): Promise<void>;
   markRead(ids: string[] | 'all'): Promise<void>;

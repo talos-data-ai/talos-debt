@@ -15,6 +15,7 @@ import { contactRoutes } from './routes/contact.js';
 import { onboardingRoutes, signUpRoutes } from './routes/onboarding.js';
 import { LocalDiskStorage, type FileStorage } from './storage/storage.js';
 import { messageRoutes } from './routes/messages.js';
+import { conversationRoutes } from './routes/conversation.js';
 import { paymentRoutes } from './routes/payments.js';
 import { reminderRoutes } from './routes/reminders.js';
 import { workspaceRoutes } from './routes/workspace.js';
@@ -132,6 +133,7 @@ export function buildApp(config: Config, pool: pg.Pool, deps: AppDeps = {}): Fas
     dashboardRoutes(api, pool);
     paymentRoutes(api, pool);
     messageRoutes(api, outbound);
+    conversationRoutes(api, outbound);
     reminderRoutes(api, pool);
     workspaceRoutes(api, { pool, login: { pool, config, mailer } });
     debtorRoutes(api, pool);

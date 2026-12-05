@@ -106,6 +106,7 @@ const KNOWN_ERRORS = [
   'nothing_due', 'payment_in_progress', 'no_card', 'payments_not_configured', 'card_not_confirmed', 'card_refused', 'card_not_found', 'card_invalid',
   'invoice_details_missing',
   'whatsapp_not_connected', 'number_taken', 'nothing_to_retry',
+  'window_closed', 'wording_not_allowed',
 ] as const;
 
 /**

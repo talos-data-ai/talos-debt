@@ -16,6 +16,7 @@ import { translate } from '../i18n';
 import { ar as arText } from '../i18n/ar';
 import { en as enText } from '../i18n/en';
 import { notificationLink, notificationText } from '../lib/notifications';
+import type { Conversation } from '../api/types';
 import { NEW_IN_PLAN } from '../lib/plans';
 import { safeNext } from '../pages/Auth';
 import { luhnOk } from '../pages/Billing';
@@ -297,6 +298,89 @@ describe('pages and actions', () => {
       expect(link).toHaveAttribute('target', '_blank');
       unmount();
     }
+  });
+
+  it('staff reply by hand, which takes the conversation over, and can hand it back (1.15)', async () => {
+    const replies: [string, string][] = [];
+    const switches: boolean[] = [];
+    let assistant = true;
+    const conv = (): Conversation => ({
+      assistant, taken_over_at: assistant ? null : new Date().toISOString(), taken_over_by: assistant ? null : 'Noura Al-Qahtani',
+      phone_id: 'p1', window_closes_at: new Date(Date.now() + 5 * 3_600_000).toISOString(), within_working_hours: true,
+      working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, blocked: null,
+    });
+    const source: DataSource = {
+      ...demoSource,
+      conversation: async () => conv(),
+      replyToDebtor: async (id, text) => {
+        replies.push([id, text]);
+        assistant = false;
+      },
+      setAssistant: async (_id, on) => {
+        switches.push(on);
+        assistant = on;
+        return conv();
+      },
+    };
+    const user = userEvent.setup();
+    renderAt('/debtors', source);
+    await user.click(await firstDebtorLink());
+    expect(await screen.findByRole('heading', { name: en('reply.assistantOn') })).toBeInTheDocument();
+    // An empty reply is not sent.
+    await user.click(screen.getByRole('button', { name: en('reply.send') }));
+    expect(await screen.findByText(en('common.required'))).toBeInTheDocument();
+    expect(replies).toHaveLength(0);
+    await user.type(screen.getByLabelText(en('reply.label')), 'Hello, how can I help?');
+    await user.click(screen.getByRole('button', { name: en('reply.send') }));
+    expect(await screen.findByText(en('reply.sent'))).toBeInTheDocument();
+    expect(replies[0]?.[1]).toBe('Hello, how can I help?');
+    expect(await screen.findByRole('heading', { name: en('reply.staffOn', { name: 'Noura Al-Qahtani' }) })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: en('reply.handBack') }));
+    expect(await screen.findByRole('heading', { name: en('reply.assistantOn') })).toBeInTheDocument();
+    expect(switches).toEqual([true]);
+  });
+
+  it('after 24 hours only a reminder is offered, and a refused reply is explained, in Arabic too (1.15)', async () => {
+    const closed: DataSource = {
+      ...demoSource,
+      conversation: async () => ({
+        assistant: true, taken_over_at: null, taken_over_by: null, phone_id: null, window_closes_at: null, within_working_hours: true,
+        working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, blocked: 'window_closed',
+      }),
+    };
+    const user = userEvent.setup();
+    const first = renderAt('/debtors?status=in_follow_up', closed, 'ar');
+    await user.click(await firstDebtorLink());
+    expect(await screen.findByText(ar('reply.windowClosed'))).toBeInTheDocument();
+    expect(screen.queryByLabelText(ar('reply.label'))).toBeNull();
+    await user.click(screen.getByRole('button', { name: ar('reply.sendReminder') }));
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    first.unmount();
+
+    const refusing: DataSource = {
+      ...demoSource,
+      conversation: async () => ({
+        assistant: true, taken_over_at: null, taken_over_by: null, phone_id: 'p1', window_closes_at: new Date(Date.now() + 3_600_000).toISOString(),
+        within_working_hours: true, working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, blocked: null,
+      }),
+      replyToDebtor: async () => {
+        throw new ApiError(400, 'wording_not_allowed', 'x');
+      },
+    };
+    renderAt('/debtors?status=in_follow_up', refusing, 'ar');
+    await user.click(await firstDebtorLink());
+    const box = await screen.findByLabelText(ar('reply.label'));
+    await user.type(box, 'سنرفع دعوى');
+    await user.click(screen.getByRole('button', { name: ar('reply.send') }));
+    expect(await screen.findByText(ar('error.wording_not_allowed'))).toBeInTheDocument();
+  });
+
+  it('viewers see who answers but cannot reply or take over (1.15)', async () => {
+    renderAt('/debtors', withRole('viewer'));
+    await userEvent.setup().click(await firstDebtorLink());
+    expect(await screen.findByRole('heading', { name: en('reply.assistantOn') })).toBeInTheDocument();
+    expect(screen.queryByLabelText(en('reply.label'))).toBeNull();
+    expect(screen.queryByRole('button', { name: en('reply.takeOver') })).toBeNull();
   });
 
   it('pausing needs a reason', async () => {

@@ -368,6 +368,29 @@ await step('send a reminder: a refusal is shown in plain words (WhatsApp is not 
   await page.context().close();
 });
 
+await step('take over a conversation and hand it back; a reply that cannot go out says why (1.15)', async () => {
+  const api = await apiSession();
+  const page = await signedIn(OWNER, { lang: 'ar' });
+  await page.goto(`${APP}/debtors/${DEBTOR.fahad}`);
+  await page.getByRole('heading', { name: ar['reply.assistantOn'] }).waitFor();
+  await page.getByRole('button', { name: ar['reply.takeOver'] }).click();
+  await toast(page, ar['reply.tookOver']);
+  assert.equal((await api(`/api/debtors/${DEBTOR.fahad}/conversation`)).body.assistant, false);
+  await page.getByRole('button', { name: ar['reply.handBack'] }).click();
+  await toast(page, ar['reply.handedBack']);
+  assert.equal((await api(`/api/debtors/${DEBTOR.fahad}/conversation`)).body.assistant, true);
+  // WhatsApp is not set up in this run (or the person wrote more than a day ago): the reason is shown, and nothing is sent.
+  const state = (await api(`/api/debtors/${DEBTOR.fahad}/conversation`)).body;
+  assert.ok(state.blocked, 'a reply cannot go out in this run');
+  if (state.blocked === 'window_closed') {
+    await page.getByText(ar['reply.windowClosed']).waitFor();
+  } else {
+    assert.equal(await page.getByRole('button', { name: ar['reply.send'] }).isDisabled(), true);
+  }
+  await axe(page, 'debtor page with the reply panel (ar)');
+  await page.context().close();
+});
+
 await step('approve the receipt: the debt balance goes down and the queue empties', async () => {
   const api = await apiSession();
   const page = await signedIn();
