@@ -643,6 +643,46 @@ BEGIN
   RAISE NOTICE 'PASS 20: staff take over only their own company''s conversations';
 END $$;
 
+-- ---------------------------------------------------------------------
+-- 21. Replies held outside working hours (0017)
+-- ---------------------------------------------------------------------
+DO $$
+DECLARE c uuid := '11111111-1111-4111-8111-111111111111';
+        o uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        d uuid := '33333333-3333-4333-8333-000000000003';
+        ph uuid;
+        m uuid;
+        h uuid;
+BEGIN
+  PERFORM set_config('app.client_id', c::text, true);
+  SELECT id INTO ph FROM app.debtor_phones WHERE debtor_id = d LIMIT 1;
+  INSERT INTO app.messages (client_id, debtor_id, phone_id, channel, direction, body, status)
+    VALUES (c, d, ph, 'whatsapp', 'inbound', 'check 21', 'received') RETURNING id INTO m;
+  INSERT INTO app.held_replies (client_id, debtor_id, phone_id, inbound_message_id, body)
+    VALUES (c, d, ph, m, 'Thank you') RETURNING id INTO h;
+  BEGIN
+    INSERT INTO app.held_replies (client_id, debtor_id, phone_id, inbound_message_id, body) VALUES (c, d, ph, m, 'Second');
+    RAISE EXCEPTION 'CHECK 21a FAILED: two replies wait for one person';
+  EXCEPTION WHEN unique_violation THEN NULL;
+  END;
+  BEGIN
+    UPDATE app.held_replies SET status = 'sent' WHERE id = h;
+    RAISE EXCEPTION 'CHECK 21b FAILED: a reply marked sent with no message';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  BEGIN
+    DELETE FROM app.held_replies WHERE id = h;
+    RAISE EXCEPTION 'CHECK 21c FAILED: the API deleted a held reply';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  PERFORM set_config('app.client_id', o::text, true);
+  ASSERT NOT EXISTS (SELECT 1 FROM app.held_replies), 'CHECK 21d FAILED: another company sees held replies';
+  UPDATE app.held_replies SET status = 'dropped', handled_at = now() WHERE id = h;
+  PERFORM set_config('app.client_id', c::text, true);
+  ASSERT (SELECT status FROM app.held_replies WHERE id = h) = 'waiting', 'CHECK 21e FAILED: another company changed a held reply';
+  RAISE NOTICE 'PASS 21: held replies wait one per person, per company, and are never deleted';
+END $$;
+
 ROLLBACK;
 \echo 'All database checks passed.'
 

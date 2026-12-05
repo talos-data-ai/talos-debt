@@ -1,3 +1,4 @@
+import { sendHeldReplies, type HeldRound } from '../agent/held.js';
 import type pg from 'pg';
 import type { Config } from '../config.js';
 import type { WhatsAppSender } from '../whatsapp/client.js';
@@ -23,6 +24,8 @@ export interface SchedulerDeps {
 
 export interface TickResult {
   recovered: Recovered;
+  /** Replies held outside working hours, sent now that hours started (1.11). */
+  held?: HeldRound;
   planned?: PlanResult;
   ran: { id: string; type: string; outcome: TaskOutcome }[];
   summaries: number;
@@ -36,7 +39,8 @@ export interface TickResult {
  *   2. plans next steps for debts that have none (every few minutes),
  *   3. takes due tasks and runs them one at a time,
  *   4. sends the daily summaries that are due,
- *   5. charges the subscriptions that are due and sends the billing notices.
+ *   5. charges the subscriptions that are due and sends the billing notices,
+ *   6. sends the replies held outside working hours, for companies now in working hours.
  *
  * Several workers can run at once: claiming uses SKIP LOCKED, planning takes
  * an advisory lock, and the database allows only one open reminder per debt.
@@ -80,6 +84,8 @@ export class Scheduler {
     }
 
     const summaries = await sendDailySummaries(this.deps, config.DAILY_SUMMARY_TIME);
+    const held = this.canSend() ? await sendHeldReplies(this.deps) : undefined;
+    if (held && (held.sent || held.expired || held.failed)) this.deps.log?.info({ held }, 'scheduler: held replies');
     const billing = this.deps.billing ? await runBilling({ ...this.deps.billing, now }) : undefined;
     if (billing && (billing.charged || billing.recovered || billing.notices)) this.deps.log?.info({ billing }, 'scheduler: billing');
     const invoices = this.deps.billing ? await runInvoices({ ...this.deps.billing, now }) : undefined;
@@ -90,7 +96,7 @@ export class Scheduler {
         `scheduler: ran ${ran.length} task(s)`,
       );
     }
-    return { recovered, planned, ran, summaries, billing, invoices };
+    return { recovered, planned, ran, summaries, billing, invoices, held };
   }
 
   /** Run ticks until stop() is called. Errors are logged and the next tick tries again. */

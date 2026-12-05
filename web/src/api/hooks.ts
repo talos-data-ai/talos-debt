@@ -123,6 +123,9 @@ export const useReplyToDebtor = () =>
   useAction((s, a: { debtorId: string; text: string }) => s.replyToDebtor(a.debtorId, a.text), ['debtor', 'conversation', 'notifications']);
 export const useSetAssistant = () =>
   useAction((s, a: { debtorId: string; on: boolean }) => s.setAssistant(a.debtorId, a.on), ['conversation']);
+export const useSendHeldReply = () =>
+  useAction((s, a: { id: string; text?: string }) => s.sendHeldReply(a.id, a.text), ['debtor', 'conversation', 'notifications']);
+export const useDropHeldReply = () => useAction((s, id: string) => s.dropHeldReply(id), ['conversation']);
 export const useResumeDebt = () => useAction((s, debtId: string) => s.resumeDebt(debtId));
 export const useRecordPayment = () => useAction((s, a: { debtId: string; input: PaymentInput }) => s.recordPayment(a.debtId, a.input));
 export const useMarkRead = () => useAction((s, ids: string[] | 'all') => s.markRead(ids), ['notifications']);

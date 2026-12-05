@@ -112,6 +112,12 @@ export const httpSource: DataSource = {
     await request('POST', `/api/debtors/${debtorId}/reply`, { text });
   },
   setAssistant: (debtorId, on) => request('POST', `/api/debtors/${debtorId}/assistant`, { on }),
+  sendHeldReply: async (id, text) => {
+    await request('POST', `/api/held-replies/${id}/send`, text ? { text } : {});
+  },
+  dropHeldReply: async (id) => {
+    await request('POST', `/api/held-replies/${id}/drop`, {});
+  },
   resumeDebt: async (debtId) => {
     await request('POST', `/api/debts/${debtId}/resume`, {});
   },

@@ -108,6 +108,11 @@ describe('notification text', () => {
   it('falls back to the stored title without details', () => {
     expect(notificationText({ ...base, data: null }, (k, v) => translate('en', k, v))).toBe('Fallback title');
   });
+  it('tells staff a held reply could not go out (1.11)', () => {
+    const n = { ...base, kind: 'reply' as const, data: { event: 'held_expired' as const, name: 'Fahad', ref: 'DBT-2', debtor_id: 'f1' } };
+    expect(notificationText(n, (k, v) => translate('ar', k, v))).toBe(ar('note.held_expired', { name: 'Fahad', ref: 'DBT-2' }));
+    expect(notificationLink(n)).toBe('/debtors/f1');
+  });
   it('tells staff about a receipt sent again, or any other file, in both languages (1.13)', () => {
     for (const event of ['receipt_again', 'file_sent'] as const) {
       const n = { ...base, kind: 'payment_to_review' as const, data: { event, name: 'Rahim', ref: 'DBT-3', debtor_id: 'r1' } };
@@ -307,7 +312,7 @@ describe('pages and actions', () => {
     const conv = (): Conversation => ({
       assistant, taken_over_at: assistant ? null : new Date().toISOString(), taken_over_by: assistant ? null : 'Noura Al-Qahtani',
       phone_id: 'p1', window_closes_at: new Date(Date.now() + 5 * 3_600_000).toISOString(), within_working_hours: true,
-      working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, blocked: null,
+      working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, held: null, blocked: null,
     });
     const source: DataSource = {
       ...demoSource,
@@ -345,7 +350,7 @@ describe('pages and actions', () => {
       ...demoSource,
       conversation: async () => ({
         assistant: true, taken_over_at: null, taken_over_by: null, phone_id: null, window_closes_at: null, within_working_hours: true,
-        working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, blocked: 'window_closed',
+        working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, held: null, blocked: 'window_closed',
       }),
     };
     const user = userEvent.setup();
@@ -361,7 +366,7 @@ describe('pages and actions', () => {
       ...demoSource,
       conversation: async () => ({
         assistant: true, taken_over_at: null, taken_over_by: null, phone_id: 'p1', window_closes_at: new Date(Date.now() + 3_600_000).toISOString(),
-        within_working_hours: true, working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, blocked: null,
+        within_working_hours: true, working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, held: null, blocked: null,
       }),
       replyToDebtor: async () => {
         throw new ApiError(400, 'wording_not_allowed', 'x');
@@ -373,6 +378,62 @@ describe('pages and actions', () => {
     await user.type(box, 'سنرفع دعوى');
     await user.click(screen.getByRole('button', { name: ar('reply.send') }));
     expect(await screen.findByText(ar('error.wording_not_allowed'))).toBeInTheDocument();
+  });
+
+  it('a reply held outside working hours can be sent edited or dropped, in both languages (1.11)', async () => {
+    for (const lang of ['en', 'ar'] as const) {
+      const t = lang === 'en' ? en : ar;
+      const sent: [string, string | undefined][] = [];
+      const dropped: string[] = [];
+      let held: Conversation['held'] = { id: 'h1', body: 'Thank you. SAR 2100.00 is still owed.', created_at: new Date().toISOString(), ai_generated: true };
+      const source: DataSource = {
+        ...demoSource,
+        conversation: async () => ({
+          assistant: true, taken_over_at: null, taken_over_by: null, phone_id: 'p1', window_closes_at: new Date(Date.now() + 3_600_000).toISOString(),
+          within_working_hours: true, working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' }, held, blocked: null,
+        }),
+        sendHeldReply: async (id, text) => {
+          sent.push([id, text]);
+          held = null;
+        },
+        dropHeldReply: async (id) => void dropped.push(id),
+      };
+      const user = userEvent.setup();
+      const view = renderAt('/debtors', source, lang);
+      await user.click(await firstDebtorLink());
+      const box = await screen.findByLabelText(t('held.label'));
+      expect(box).toHaveValue('Thank you. SAR 2100.00 is still owed.');
+      expect(screen.getByText(t('held.canSendNow'))).toBeInTheDocument();
+      await user.clear(box);
+      await user.type(box, 'Good morning, the team will call you today.');
+      await user.click(screen.getByRole('button', { name: t('held.sendEdited') }));
+      await waitFor(() => expect(sent).toHaveLength(1));
+      expect(await screen.findByText(t('held.sent'))).toBeInTheDocument();
+      expect(sent).toEqual([['h1', 'Good morning, the team will call you today.']]);
+      await waitFor(() => expect(screen.queryByLabelText(t('held.label'))).toBeNull());
+      view.unmount();
+    }
+  });
+
+  it('outside working hours a held reply says when it goes out, and can be dropped (1.11)', async () => {
+    const dropped: string[] = [];
+    const source: DataSource = {
+      ...demoSource,
+      conversation: async () => ({
+        assistant: true, taken_over_at: null, taken_over_by: null, phone_id: 'p1', window_closes_at: new Date(Date.now() + 3_600_000).toISOString(),
+        within_working_hours: false, working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' },
+        held: { id: 'h2', body: 'Thank you.', created_at: new Date().toISOString(), ai_generated: true }, blocked: 'outside_working_hours',
+      }),
+      dropHeldReply: async (id) => void dropped.push(id),
+    };
+    const user = userEvent.setup();
+    renderAt('/debtors', source);
+    await user.click(await firstDebtorLink());
+    expect(await screen.findByText(en('held.goesOut', { start: '09:00' }))).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: en('held.send') })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: en('held.drop') }));
+    expect(await screen.findByText(en('held.dropped'))).toBeInTheDocument();
+    expect(dropped).toEqual(['h2']);
   });
 
   it('viewers see who answers but cannot reply or take over (1.15)', async () => {

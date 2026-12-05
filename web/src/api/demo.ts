@@ -309,6 +309,12 @@ const fileLite = (file: File): FileLite => ({ name: file.name, size_bytes: Strin
 
 /** Staff who took a conversation over (1.15). In the prototype it is always working hours. */
 const takenOver = new Map<string, { at: string; by: string }>();
+/** Replies held outside working hours (1.11): Rahim wrote last night. */
+const held = new Map<string, { id: string; body: string; created_at: string; ai_generated: boolean }>();
+held.set(rahim.debtor_id, {
+  id: 'held-1', created_at: ago(11), ai_generated: true,
+  body: `Thank you, ${rahim.full_name.split(' ')[0]}. SAR ${rahim.amount_outstanding} is still owed on ${rahim.ref_code}. You can reply here with the date you plan to pay.`,
+});
 function conversationOf(debtorId: string): Conversation {
   const last = (timeline.get(debtorId) ?? []).find((e) => e.kind === 'message' && e.data.direction === 'inbound');
   const closes = last ? new Date(new Date(last.at).getTime() + 24 * 3_600_000) : null;
@@ -320,6 +326,7 @@ function conversationOf(debtorId: string): Conversation {
     window_closes_at: open ? closes!.toISOString() : null,
     within_working_hours: true,
     working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' },
+    held: held.get(debtorId) ?? null,
     blocked: open ? null : 'window_closed',
   };
 }
@@ -877,6 +884,20 @@ export const demoSource: DataSource = {
     timeline.get(debtorId)?.unshift({ kind: 'message', id: `staff-${Date.now()}`, debt_id: debtId, at: new Date().toISOString(),
       data: { direction: 'outbound', channel: 'whatsapp', body: text, status: 'sent', ai_generated: false } });
     if (!takenOver.has(debtorId)) takenOver.set(debtorId, { at: new Date().toISOString(), by: users[0]!.full_name });
+    return done();
+  },
+  sendHeldReply: async (id, text) => {
+    for (const [debtorId, h] of held) {
+      if (h.id !== id) continue;
+      held.delete(debtorId);
+      timeline.get(debtorId)?.unshift({ kind: 'message', id: `held-${Date.now()}`, debt_id: null, at: new Date().toISOString(),
+        data: { direction: 'outbound', channel: 'whatsapp', body: text ?? h.body, status: 'sent', ai_generated: !text } });
+      return done();
+    }
+    throw new ApiError(409, 'held_not_waiting', 'held_not_waiting');
+  },
+  dropHeldReply: async (id) => {
+    for (const [debtorId, h] of held) if (h.id === id) held.delete(debtorId);
     return done();
   },
   setAssistant: async (debtorId, on) => {

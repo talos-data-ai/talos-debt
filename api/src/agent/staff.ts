@@ -28,7 +28,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Why a reply by hand cannot go out now, besides the reminder reasons. */
 export class ReplyBlocked extends Error {
   constructor(
-    public readonly code: 'window_closed' | 'wording_not_allowed',
+    public readonly code: 'window_closed' | 'wording_not_allowed' | 'held_not_waiting',
     message: string,
   ) {
     super(message);
@@ -46,12 +46,18 @@ export interface ConversationState {
   window_closes_at: string | null;
   within_working_hours: boolean;
   working_hours: { start: string; end: string; days: number[]; timezone: string };
+  /** The assistant's reply held outside working hours (1.11), waiting to go out. */
+  held: { id: string; body: string; created_at: string; ai_generated: boolean } | null;
   /** Why a reply cannot go out right now, or null. */
   blocked: 'window_closed' | 'outside_working_hours' | 'debtor_not_contactable' | 'not_configured' | ClientBlock | null;
 }
 
-interface StateRow {
+export interface StateRow {
   status: string;
+  held_id: string | null;
+  held_body: string | null;
+  held_at: Date | null;
+  held_ai: boolean | null;
   agent_paused_at: Date | null;
   paused_by_name: string | null;
   client_block: ClientBlock | null;
@@ -59,10 +65,11 @@ interface StateRow {
   last_inbound_at: Date | null;
 }
 
-async function loadState(db: Db, debtorId: string): Promise<StateRow | undefined> {
+export async function loadState(db: Db, debtorId: string): Promise<StateRow | undefined> {
   return (
     await db.query<StateRow>(
       `SELECT dr.status, dr.agent_paused_at, u.full_name AS paused_by_name,
+              h.id AS held_id, h.body AS held_body, h.created_at AS held_at, h.ai_generated AS held_ai,
               app.client_messaging_block(app.current_client_id()) AS client_block,
               p.id AS phone_id, p.last_inbound_at
          FROM app.debtors dr
@@ -72,13 +79,14 @@ async function loadState(db: Db, debtorId: string): Promise<StateRow | undefined
             WHERE debtor_id = dr.id AND status = 'active' AND last_inbound_at IS NOT NULL
             ORDER BY last_inbound_at DESC LIMIT 1
          ) p ON true
+         LEFT JOIN app.held_replies h ON h.debtor_id = dr.id AND h.status = 'waiting'
         WHERE dr.id = $1`,
       [debtorId],
     )
   ).rows[0];
 }
 
-function describe(row: StateRow, rules: RulesRow, now: Date, canSend: boolean): ConversationState {
+export function describe(row: StateRow, rules: RulesRow, now: Date, canSend: boolean): ConversationState {
   const closes = row.last_inbound_at ? new Date(row.last_inbound_at.getTime() + DAY_MS) : null;
   const open = Boolean(closes && closes > now);
   const hours = withinWorkingHours(now, rules);
@@ -100,6 +108,9 @@ function describe(row: StateRow, rules: RulesRow, now: Date, canSend: boolean): 
     phone_id: open ? row.phone_id : null,
     window_closes_at: open ? closes!.toISOString() : null,
     within_working_hours: hours,
+    held: row.held_id
+      ? { id: row.held_id, body: row.held_body!, created_at: row.held_at!.toISOString(), ai_generated: row.held_ai! }
+      : null,
     working_hours: {
       start: rules.working_hours_start.slice(0, 5),
       end: rules.working_hours_end.slice(0, 5),
@@ -110,7 +121,7 @@ function describe(row: StateRow, rules: RulesRow, now: Date, canSend: boolean): 
   };
 }
 
-function canSend(deps: OutboundDeps): boolean {
+export function canSend(deps: OutboundDeps): boolean {
   return Boolean(deps.sender) && (deps.config.NODE_ENV === 'production' || Boolean(deps.config.WHATSAPP_DEV_REDIRECT_TO));
 }
 
@@ -145,13 +156,29 @@ export async function setAssistant(deps: OutboundDeps, ctx: TenantContext, debto
  * same order as reminders).
  */
 export async function staffReply(deps: OutboundDeps, ctx: TenantContext, debtorId: string, text: string) {
+  return sendFreeText(deps, ctx, debtorId, text, { takeOver: true, aiGenerated: false });
+}
+
+/**
+ * Send free text to a debtor (a reply by hand, or a held reply). The same
+ * checks for all: wording, the company, the debtor, the 24-hour window and
+ * working hours. With heldId, the held reply must still be waiting and is
+ * marked sent in the same transaction, so it can never go out twice.
+ */
+export async function sendFreeText(
+  deps: OutboundDeps,
+  ctx: TenantContext,
+  debtorId: string,
+  text: string,
+  opts: { takeOver: boolean; aiGenerated: boolean; heldId?: string; checkWording?: boolean },
+) {
   if (!canSend(deps)) {
     throw new SendBlocked(
       'not_configured',
       deps.sender ? 'Outside production, set WHATSAPP_DEV_REDIRECT_TO so messages go to your own number' : 'WhatsApp is not configured',
     );
   }
-  if (hasBannedWording(text)) {
+  if (opts.checkWording !== false && hasBannedWording(text)) {
     throw new ReplyBlocked(
       'wording_not_allowed',
       'WhatsApp messages may not mention legal steps, penalties, family, employers or the police. Keep to the amount and how to pay.',
@@ -198,15 +225,25 @@ export async function staffReply(deps: OutboundDeps, ctx: TenantContext, debtorI
       ).rows[0]?.debt_id ?? null;
     const msg = await db.query<{ id: string }>(
       `INSERT INTO app.messages (client_id, debtor_id, debt_id, phone_id, channel, direction, body, ai_generated, sent_by, status, created_at)
-       VALUES (app.current_client_id(), $1, $2, $3, 'whatsapp', 'outbound', $4, false, $5, 'queued', $6)
+       VALUES (app.current_client_id(), $1, $2, $3, 'whatsapp', 'outbound', $4, $5, $6, 'queued', $7)
        RETURNING id`,
-      [debtorId, debtId, row.phone_id, text, ctx.userId ?? null, now],
+      [debtorId, debtId, row.phone_id, text, opts.aiGenerated, ctx.userId ?? null, now],
     );
+    if (opts.heldId) {
+      const held = await db.query(
+        `UPDATE app.held_replies SET status = 'sent', sent_message_id = $2, handled_by = $3, handled_at = $4
+          WHERE id = $1 AND debtor_id = $5 AND status = 'waiting'`,
+        [opts.heldId, msg.rows[0]!.id, ctx.userId ?? null, now, debtorId],
+      );
+      if (!held.rowCount) throw new ReplyBlocked('held_not_waiting', 'This reply was already sent, dropped or replaced');
+    }
     // Answering by hand takes the conversation over.
-    await db.query(
-      `UPDATE app.debtors SET agent_paused_at = $2, agent_paused_by = $3 WHERE id = $1 AND agent_paused_at IS NULL`,
-      [debtorId, now, ctx.userId ?? null],
-    );
+    if (opts.takeOver) {
+      await db.query(
+        `UPDATE app.debtors SET agent_paused_at = $2, agent_paused_by = $3 WHERE id = $1 AND agent_paused_at IS NULL`,
+        [debtorId, now, ctx.userId ?? null],
+      );
+    }
     return { messageId: msg.rows[0]!.id, to: phone.phone_e164 };
   });
 
