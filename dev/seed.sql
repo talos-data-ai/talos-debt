@@ -30,7 +30,7 @@ INSERT INTO app.clients (id, legal_name, trade_name, cr_number, sector, activity
 VALUES ('11111111-1111-4111-8111-111111111111',
         'مؤسسة النخبة التجريبية للتوصيل', 'Al Nokhba Demo Delivery', '0000000001', 'logistics',
         'Last-mile delivery', 'Demo Owner', '+966500000100', 'owner@demo.example',
-        'SA0000000000000000000000', 'Demo Bank', 'legal',
+        'SA0000000000000000000000', 'Demo Bank', 'najiz',
         '00000000-0000-4000-8000-000000000001', now(), 'active', 'active');
 
 -- Najiz details for the client (fake values; 0008).

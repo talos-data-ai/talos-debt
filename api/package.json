@@ -13,7 +13,8 @@
     "najiz": "tsx src/najiz/main.ts",
     "najiz:start": "node dist/src/najiz/main.js",
     "moyasar:sandbox": "tsx scripts/moyasar-sandbox.ts",
-    "zatca:onboard": "tsx scripts/zatca-onboard.ts"
+    "zatca:onboard": "tsx scripts/zatca-onboard.ts",
+    "plan:custom": "tsx scripts/plan-custom.ts"
   },
   "private": "true",
   "type": "module",
