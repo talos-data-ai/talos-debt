@@ -61,6 +61,8 @@ const schema = z.object({
   AI_PROVIDER: z.enum(['gemini', 'none']).default('none'),
   AI_API_KEY: z.string().optional(),
   AI_MODEL: z.string().default('gemini-2.5-flash'),
+  // The embedding model for searching the client's own documents (1.14); 1536 numbers per piece.
+  AI_EMBED_MODEL: z.string().default('gemini-embedding-001'),
   // Free tiers may use what we send to improve the provider's models.
   // Allowed for fake development data only; refused in production.
   AI_FREE_TIER: z
