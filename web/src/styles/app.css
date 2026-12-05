@@ -1543,6 +1543,26 @@ button {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.bubble-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-block-start: 4px;
+  padding: 4px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm, 8px);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--action);
+  text-decoration: none;
+}
+a.bubble-file:hover {
+  background: var(--emerald-50);
+}
+a.bubble-file:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
 .bubble-meta {
   display: flex;
   justify-content: flex-end;

@@ -18,8 +18,8 @@ interface MetaMessage {
   timestamp?: string;
   type: string;
   text?: { body?: string };
-  image?: { caption?: string };
-  document?: { caption?: string };
+  image?: { id?: string; mime_type?: string; caption?: string };
+  document?: { id?: string; mime_type?: string; filename?: string; caption?: string };
   button?: { text?: string };
   interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
 }
@@ -67,6 +67,7 @@ export function toInbound(m: MetaMessage, toPhoneNumberId?: string): InboundMess
     m.image?.caption ??
     m.document?.caption ??
     '';
+  const file = m.type === 'image' ? m.image : m.type === 'document' ? m.document : undefined;
   return {
     providerMessageId: m.id,
     from: m.from.startsWith('+') ? m.from : `+${m.from}`,
@@ -74,6 +75,9 @@ export function toInbound(m: MetaMessage, toPhoneNumberId?: string): InboundMess
     hasMedia: m.type === 'image' || m.type === 'document',
     receivedAt: m.timestamp ? new Date(Number(m.timestamp) * 1000) : new Date(),
     toPhoneNumberId,
+    media: file?.id
+      ? { id: file.id, mimeType: file.mime_type, fileName: m.type === 'document' ? m.document?.filename : undefined }
+      : undefined,
   };
 }
 
