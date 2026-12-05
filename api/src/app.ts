@@ -19,7 +19,7 @@ import { conversationRoutes } from './routes/conversation.js';
 import { paymentRoutes } from './routes/payments.js';
 import { reminderRoutes } from './routes/reminders.js';
 import { workspaceRoutes } from './routes/workspace.js';
-import { GeminiClient, type LlmClient } from './ai/llm.js';
+import { createLlm, type LlmClient } from './ai/llm.js';
 import { webhookRoutes } from './routes/webhooks.js';
 import { billingRoutes, billingWebhookRoutes, fakeGatewayRoutes } from './routes/billing.js';
 import type { BillingDeps } from './billing/billing.js';
@@ -83,11 +83,7 @@ export function buildApp(config: Config, pool: pg.Pool, deps: AppDeps = {}): Fas
   const now = deps.now ?? (() => new Date());
   const metaConnect = deps.metaConnect ?? createMetaConnect(config);
   const outbound = { pool, config, sender: whatsapp, now };
-  const llm =
-    deps.llm ??
-    (config.AI_PROVIDER === 'gemini' && config.AI_API_KEY
-      ? new GeminiClient(config.AI_API_KEY, config.AI_MODEL, config.AI_FREE_TIER)
-      : undefined);
+  const llm = deps.llm ?? createLlm(config);
 
   if (!deps.storage && config.STORAGE_DRIVER !== 'local') {
     throw new Error('Pass the storage from createStorage(config) when STORAGE_DRIVER is not local.');

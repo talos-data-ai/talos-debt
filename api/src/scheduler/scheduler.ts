@@ -1,3 +1,6 @@
+import type { LlmClient } from '../ai/llm.js';
+import type { FileStorage } from '../storage/storage.js';
+import { retryWebhookEvents, type RetryRound } from './webhooks.js';
 import { sendHeldReplies, type HeldRound } from '../agent/held.js';
 import type pg from 'pg';
 import type { Config } from '../config.js';
@@ -20,12 +23,17 @@ export interface SchedulerDeps {
   log?: { info: (o: object, msg: string) => void; error: (o: object, msg: string) => void };
   /** Subscription payments (7.6): charges and billing notices, every round. Off when absent. */
   billing?: BillingDeps;
+  /** The AI and file storage, to process WhatsApp messages whose webhook failed (1.12), as the API would. */
+  llm?: LlmClient;
+  storage?: FileStorage;
 }
 
 export interface TickResult {
   recovered: Recovered;
   /** Replies held outside working hours, sent now that hours started (1.11). */
   held?: HeldRound;
+  /** Webhook events that failed or were never processed, tried again (1.12). */
+  webhooks?: RetryRound;
   planned?: PlanResult;
   ran: { id: string; type: string; outcome: TaskOutcome }[];
   summaries: number;
@@ -40,7 +48,8 @@ export interface TickResult {
  *   3. takes due tasks and runs them one at a time,
  *   4. sends the daily summaries that are due,
  *   5. charges the subscriptions that are due and sends the billing notices,
- *   6. sends the replies held outside working hours, for companies now in working hours.
+ *   6. sends the replies held outside working hours, for companies now in working hours,
+ *   7. tries again the webhook events that failed or were never processed.
  *
  * Several workers can run at once: claiming uses SKIP LOCKED, planning takes
  * an advisory lock, and the database allows only one open reminder per debt.
@@ -96,7 +105,16 @@ export class Scheduler {
         `scheduler: ran ${ran.length} task(s)`,
       );
     }
-    return { recovered, planned, ran, summaries, billing, invoices, held };
+    const d = this.deps;
+    const webhooks = await retryWebhookEvents({
+      workerPool: d.workerPool,
+      now,
+      inbound: { pool: d.pool, workerPool: d.workerPool, config, sender: d.sender, llm: d.llm, now, storage: d.storage },
+      billing: d.billing ? { ...d.billing, workerPool: d.workerPool } : undefined,
+      log: d.log,
+    });
+    if (webhooks.tried) this.deps.log?.info({ webhooks }, 'scheduler: webhook events tried again');
+    return { recovered, planned, ran, summaries, billing, invoices, held, webhooks };
   }
 
   /** Run ticks until stop() is called. Errors are logged and the next tick tries again. */

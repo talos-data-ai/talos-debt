@@ -14,6 +14,8 @@ import { loadPricing } from '../billing/pricing.js';
 import { createGateway } from '../billing/setup.js';
 import { createZatca } from '../billing/zatca/client.js';
 import { createMailer } from '../login/mailer.js';
+import { createLlm } from '../ai/llm.js';
+import { createStorage } from '../storage/storage.js';
 
 const once = process.argv.includes('--once');
 const config = loadConfig();
@@ -48,7 +50,8 @@ const billing = gateway
   ? { pool, workerPool, config, gateway, pricing: loadPricing(config), mailer: createMailer(config), zatca: createZatca(config), now, log }
   : undefined;
 if (!billing) log.info({}, 'Payments are not set up (PAYMENT_DRIVER): no subscription is charged');
-const scheduler = new Scheduler({ pool, workerPool, config, sender, now, log, billing });
+// The same AI and storage as the API, to process WhatsApp messages whose webhook failed (1.12).
+const scheduler = new Scheduler({ pool, workerPool, config, sender, now, log, billing, llm: createLlm(config), storage: await createStorage(config) });
 if (!scheduler.canSend()) {
   log.info({}, 'WhatsApp is not set up (WHATSAPP_TOKEN, or WHATSAPP_DEV_REDIRECT_TO outside production): reminders wait, other tasks run');
 }

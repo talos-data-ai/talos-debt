@@ -227,24 +227,46 @@ export function billingWebhookRoutes(app: FastifyInstance, deps: BillingDeps & {
     const eventRow = inserted.rows[0];
     if (!eventRow) return { received: 0 };
 
-    let note: string | null = null;
     try {
-      if (body.type === 'webhook_verification') {
-        // A new webhook gets nothing until it is confirmed with the code sent here (Moyasar, Verify Webhook).
-        const code = String(body.data?.verification_code ?? '');
-        const hook = String(body.data?.webhook_id ?? body.data?.id ?? '');
-        if (!/^\d{6}$/.test(code) || !hook || !gateway.verifyWebhook) note = 'bad_verification';
-        else await gateway.verifyWebhook(hook, code);
-      } else {
-        note = await handlePaymentEvent(deps, body.type, body.data?.id, body.data?.metadata?.charge_id);
-      }
+      const note = await processPaymentEvent(deps, stored);
+      await workerPool.query(`UPDATE app.webhook_events SET processed_at = now(), error = $2 WHERE id = $1`, [eventRow.id, note]);
     } catch (err) {
-      note = `error: ${String((err as Error).message).slice(0, 300)}`;
+      // Left unprocessed: the scheduler tries it again later (1.12). Moyasar gets a 200 either way.
       req.log.error({ event: eventRow.id }, 'payment webhook failed');
+      await workerPool.query(`UPDATE app.webhook_events SET error = $2 WHERE id = $1`, [
+        eventRow.id,
+        `error: ${String((err as Error).message).slice(0, 300)}`,
+      ]);
     }
-    await workerPool.query(`UPDATE app.webhook_events SET processed_at = now(), error = $2 WHERE id = $1`, [eventRow.id, note]);
     return { received: 1 };
   });
+}
+
+/** A stored payment event, as kept in app.webhook_events (the secret is never stored). */
+export interface StoredPaymentEvent {
+  id?: string;
+  type?: string;
+  data?: { id?: string; webhook_id?: string; verification_code?: string; metadata?: { charge_id?: string; client_id?: string } };
+}
+
+/**
+ * Process one stored payment event: the live webhook and the retry job (1.12)
+ * both use it. Safe to run again: the payment is read back from the provider,
+ * and a charge already paid or credited is left as it is. Throws when it
+ * should be tried again later.
+ */
+export async function processPaymentEvent(deps: BillingDeps & { workerPool: pg.Pool }, event: StoredPaymentEvent): Promise<string | null> {
+  const { gateway } = deps;
+  if (!gateway) throw new Error('payments are not configured');
+  if (event.type === 'webhook_verification') {
+    // A new webhook gets nothing until it is confirmed with the code sent here (Moyasar, Verify Webhook).
+    const code = String(event.data?.verification_code ?? '');
+    const hook = String(event.data?.webhook_id ?? event.data?.id ?? '');
+    if (!/^\d{6}$/.test(code) || !hook || !gateway.verifyWebhook) return 'bad_verification';
+    await gateway.verifyWebhook(hook, code);
+    return null;
+  }
+  return handlePaymentEvent(deps, String(event.type), event.data?.id, event.data?.metadata?.charge_id);
 }
 
 /** A payment changed at the provider: finish a charge left 'sending', or record a late success. */

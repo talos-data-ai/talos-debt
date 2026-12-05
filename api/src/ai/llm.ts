@@ -80,3 +80,10 @@ export class GeminiClient implements LlmClient {
     };
   }
 }
+
+/** The configured AI model, or undefined when AI_PROVIDER is none. The API and the scheduler use the same. */
+export function createLlm(config: { AI_PROVIDER: string; AI_API_KEY?: string; AI_MODEL: string; AI_FREE_TIER: boolean }): LlmClient | undefined {
+  return config.AI_PROVIDER === 'gemini' && config.AI_API_KEY
+    ? new GeminiClient(config.AI_API_KEY, config.AI_MODEL, config.AI_FREE_TIER)
+    : undefined;
+}

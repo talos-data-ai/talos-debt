@@ -117,8 +117,22 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
        RETURNING id`,
       [who.debtor_id, who.phone_id, msg.text || null, msg.providerMessageId, msg.receivedAt],
     );
-    const messageId = saved.rows[0]?.id;
-    if (!messageId) return undefined; // Meta sent the same message twice
+    let messageId = saved.rows[0]?.id;
+    if (!messageId) {
+      // Already saved. If it was also answered (or held, or passed to staff), this is a
+      // repeat and nothing more happens. If processing stopped half way (a crash, the AI
+      // down), the retry job (1.12) carries on from the saved message: the decision, the
+      // reply and any receipt are written together below, so none of them can happen twice.
+      const before = (
+        await db.query<{ id: string; done: boolean }>(
+          `SELECT m.id, EXISTS (SELECT 1 FROM ai.agent_runs r WHERE r.message_id = m.id AND r.purpose = 'reply') AS done
+             FROM app.messages m WHERE m.provider_message_id = $1 AND m.direction = 'inbound'`,
+          [msg.providerMessageId],
+        )
+      ).rows[0];
+      if (!before || before.done) return undefined;
+      messageId = before.id;
+    }
 
     const info = (
       await db.query<{ debtor_name: string; preferred_language: string; client_name: string; staff_handling: boolean }>(
