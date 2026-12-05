@@ -1,7 +1,7 @@
-import { ArrowLeft, Bot, Check, CheckCheck, Clock, CreditCard, Handshake, MessageSquareWarning, PauseCircle, Phone as PhoneIcon, PlayCircle, Send, ShieldCheck, ShieldOff, X } from 'lucide-react';
+import { ArrowLeft, Bot, Paperclip, Check, CheckCheck, Clock, CreditCard, Handshake, MessageSquareWarning, PauseCircle, Phone as PhoneIcon, PlayCircle, Send, ShieldCheck, ShieldOff, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useDebtor, useResumeDebt, useRules } from '../api/hooks';
+import { useDebtor, useResumeDebt, useRules, useSource } from '../api/hooks';
 import { ApiError } from '../api/source';
 import { PauseDialog, RecordPaymentDialog, SendReminderDialog, canPause, canPay, canRemind, useCanEdit } from '../components/actions';
 import { Documents } from '../components/Documents';
@@ -220,6 +220,7 @@ const MSG_ICON: Record<string, typeof Check> = { sent: Check, delivered: CheckCh
 
 function Timeline({ events, refs, showRefs }: { events: TimelineEvent[]; refs: Map<string, string>; showRefs: boolean }) {
   const { t, formatDate, formatTime } = useI18n();
+  const source = useSource();
   // Group by day, oldest day at the bottom: the newest thing is what staff need first.
   const days: { day: string; items: TimelineEvent[] }[] = [];
   for (const e of events) {
@@ -248,9 +249,14 @@ function Timeline({ events, refs, showRefs }: { events: TimelineEvent[]; refs: M
                         {out ? (e.data.ai_generated ? <><Bot size={14} aria-hidden="true" /> {t('event.ai')}</> : t('event.outbound')) : t('event.inbound')}
                         {ref && <span className="ref">{ref}</span>}
                       </p>
-                      <p className="bubble-body" dir="auto">
-                        {e.data.body}
-                      </p>
+                      {e.data.body && (
+                        <p className="bubble-body" dir="auto">
+                          {e.data.body}
+                        </p>
+                      )}
+                      {e.data.media_document_id && (
+                        <FileLink url={source.documentUrl(e.data.media_document_id)} />
+                      )}
                       <p className="bubble-meta">
                         <time dateTime={e.at}>{formatTime(e.at)}</time>
                         {out && StatusIcon && (
@@ -281,6 +287,24 @@ function Timeline({ events, refs, showRefs }: { events: TimelineEvent[]; refs: M
         </li>
       ))}
     </ol>
+  );
+}
+
+/** A picture or file the person sent (1.13): opens in a new tab; in the prototype, only a label. */
+function FileLink({ url }: { url: string | null }) {
+  const { t } = useI18n();
+  const label = (
+    <>
+      <Paperclip size={15} aria-hidden="true" />
+      {t('event.file')}
+    </>
+  );
+  return url ? (
+    <a className="bubble-file" href={url} target="_blank" rel="noopener noreferrer">
+      {label}
+    </a>
+  ) : (
+    <span className="bubble-file">{label}</span>
   );
 }
 

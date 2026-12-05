@@ -2,11 +2,13 @@ import type pg from 'pg';
 import type { LlmClient, LlmResponse } from '../ai/llm.js';
 import type { Config } from '../config.js';
 import { withTenant, type TenantContext } from '../db.js';
+import type { FileStorage } from '../storage/storage.js';
 import type { WhatsAppSender } from '../whatsapp/client.js';
 import { loadRules, localDayAndTime, withinWorkingHours } from '../whatsapp/outbound.js';
 import { sealFor } from '../whatsapp/seal.js';
 import { checkReply, FALLBACK_REPLY, parseDecision, type Decision } from './decision.js';
 import { buildSystemPrompt, buildUserPrompt, type AgentContext, type AgentDebt } from './prompt.js';
+import { readReceipt, recordReceipt, storeReceiptFile, type ReceiptFile, type ReceiptOutcome } from './receipt-flow.js';
 
 export interface InboundDeps {
   pool: pg.Pool; // API role: RLS applies
@@ -15,6 +17,8 @@ export interface InboundDeps {
   sender: WhatsAppSender | undefined;
   llm: LlmClient | undefined;
   now: () => Date;
+  /** Where receipts people send are kept (1.13). Without it a picture is only flagged for staff. */
+  storage?: FileStorage;
 }
 
 export interface InboundMessage {
@@ -25,6 +29,8 @@ export interface InboundMessage {
   receivedAt: Date;
   /** Meta's id of the number the message was sent to (metadata.phone_number_id). */
   toPhoneNumberId?: string;
+  /** A picture or file the person sent: Meta's media id (1.13). */
+  media?: { id: string; mimeType?: string; fileName?: string };
 }
 
 export type InboundResult =
@@ -153,6 +159,22 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   const language = FALLBACK_REPLY[info.preferred_language] ? info.preferred_language : 'ar';
   const defaultDebt = debts.find((d) => d.id === loaded.lastOutboundDebt) ?? debts[0];
 
+  // 1b. A picture or file (1.13): keep it, then read it with the AI. Outside any transaction.
+  let receipt: { file: ReceiptFile; read: Awaited<ReturnType<typeof readReceipt>> } | undefined;
+  let fileProblem: string | undefined;
+  if (msg.media) {
+    const access = await senderAccess(deps, ctx);
+    const stored = await storeReceiptFile(deps, ctx, {
+      messageId,
+      debtorId: who.debtor_id,
+      media: msg.media,
+      accessToken: access.accessToken,
+      receivedAt: msg.receivedAt,
+    });
+    if (stored.ok) receipt = { file: stored.file, read: await readReceipt(deps.llm, stored.file, today) };
+    else fileProblem = stored.problem;
+  }
+
   // 2. Ask the AI (outside any transaction).
   let decision: Decision | undefined;
   let llmResult: LlmResponse | undefined;
@@ -279,6 +301,20 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
         );
       }
     }
+    // A receipt becomes a payment waiting for staff approval (1.13).
+    const receiptOutcome: ReceiptOutcome | undefined = receipt
+      ? await recordReceipt(db, {
+          debtorId: who.debtor_id,
+          messageId,
+          file: receipt.file,
+          read: receipt.read,
+          debts,
+          defaultDebtId: debt?.id,
+        })
+      : fileProblem
+        ? { problem: fileProblem }
+        : undefined;
+
     if (intent === 'wrong_person' || intent === 'opt_out') {
       await db.query(`UPDATE app.debtor_phones SET status = $2 WHERE id = $1`, [
         who.phone_id,
@@ -288,18 +324,47 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
 
     if (needsHuman || !canSendNow) {
       const kind = intent === 'payment_claimed' || msg.hasMedia ? 'payment_to_review' : intent === 'dispute' ? 'dispute' : 'reply';
+      // A file is a "receipt" for staff only when it became a payment to approve;
+      // the same receipt again, or any other picture, is shown as such (1.13).
+      const fileEvent = receiptOutcome?.paymentId ? 'receipt' : receiptOutcome?.duplicate ? 'receipt_again' : 'file_sent';
       const title = !canSendNow
         ? `Reply waiting: ${info.debtor_name} wrote outside working hours`
-        : intent === 'payment_claimed' || msg.hasMedia
-          ? `${info.debtor_name} says they paid: check the receipt`
-          : intent === 'dispute'
-            ? `${info.debtor_name} disputes the amount`
-            : `${info.debtor_name} needs a reply from the team`;
-      const event = !canSendNow ? 'reply_held' : kind === 'payment_to_review' ? 'receipt' : kind === 'dispute' ? 'dispute' : 'needs_reply';
+        : receiptOutcome?.paymentId
+          ? `${info.debtor_name} sent a receipt for SAR ${receiptOutcome.amount}: check and approve it`
+          : receiptOutcome?.duplicate
+            ? `${info.debtor_name} sent a receipt that was already sent`
+            : msg.media
+              ? `${info.debtor_name} sent a picture or file: check it`
+              : intent === 'payment_claimed' || msg.hasMedia
+                ? `${info.debtor_name} says they paid: check the receipt`
+                : intent === 'dispute'
+                  ? `${info.debtor_name} disputes the amount`
+                  : `${info.debtor_name} needs a reply from the team`;
+      const event = !canSendNow
+        ? 'reply_held'
+        : msg.media
+          ? fileEvent
+          : kind === 'payment_to_review'
+            ? 'receipt'
+            : kind === 'dispute'
+              ? 'dispute'
+              : 'needs_reply';
+      const receiptRef = receiptOutcome?.debtId ? debts.find((d) => d.id === receiptOutcome.debtId)?.ref_code : undefined;
       await db.query(
         `INSERT INTO app.notifications (client_id, kind, title, target_table, target_id, data)
          VALUES (app.current_client_id(), $1, $2, 'app.messages', $3, $4)`,
-        [kind, title, messageId, JSON.stringify({ event, name: info.debtor_name, ref: debt?.ref_code ?? null, debtor_id: who.debtor_id })],
+        [
+          kind,
+          title,
+          messageId,
+          JSON.stringify({
+            event,
+            name: info.debtor_name,
+            ref: receiptRef ?? debt?.ref_code ?? null,
+            debtor_id: who.debtor_id,
+            ...(receiptOutcome?.amount ? { amount: receiptOutcome.amount, payment_id: receiptOutcome.paymentId } : {}),
+          }),
+        ],
       );
     }
 
@@ -318,18 +383,13 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   }
 
   // 5. Send the reply (free text is allowed: the person wrote to us just now).
-  const own = await senderNumber(deps, ctx);
-  const phoneNumberId = deps.config.WHATSAPP_PHONE_NUMBER_ID ?? own?.phone_number_id;
-  // The company's own number answers with the company's own token (0013).
-  const seal = sealFor(deps.config);
-  const accessToken =
-    !deps.config.WHATSAPP_PHONE_NUMBER_ID && own?.token_enc && seal ? seal.open(own.token_enc) : undefined;
+  const access = await senderAccess(deps, ctx);
   const to = (deps.config.NODE_ENV !== 'production' && deps.config.WHATSAPP_DEV_REDIRECT_TO) || msg.from;
-  const result = !phoneNumberId
+  const result = !access.phoneNumberId
     ? ({ ok: false, errorCode: 'no_sender_number', errorMessage: 'No sender number', retryable: false } as const)
-    : own?.is_own && !accessToken && !deps.config.WHATSAPP_PHONE_NUMBER_ID
+    : access.missingToken
       ? ({ ok: false, errorCode: 'no_token', errorMessage: 'No WhatsApp token for this number', retryable: false } as const)
-      : await deps.sender!.sendText({ phoneNumberId, to, text: replyText, accessToken });
+      : await deps.sender!.sendText({ phoneNumberId: access.phoneNumberId, to, text: replyText, accessToken: access.accessToken });
 
   await withTenant(deps.pool, ctx, (db) =>
     result.ok
@@ -352,7 +412,27 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   };
 }
 
-async function senderNumber(deps: InboundDeps, ctx: TenantContext) {
+/**
+ * The number that answers for this client, and the token to use with it: the
+ * company's own number answers with the company's own token (0013); Talos's
+ * shared number, or the development override, with Talos's token.
+ */
+export async function senderAccess(
+  deps: Pick<InboundDeps, 'pool' | 'config'>,
+  ctx: TenantContext,
+): Promise<{ phoneNumberId: string | undefined; accessToken: string | undefined; missingToken: boolean }> {
+  const own = await senderNumber(deps, ctx);
+  const override = deps.config.WHATSAPP_PHONE_NUMBER_ID;
+  const seal = sealFor(deps.config);
+  const accessToken = !override && own?.token_enc && seal ? seal.open(own.token_enc) : undefined;
+  return {
+    phoneNumberId: override ?? own?.phone_number_id,
+    accessToken,
+    missingToken: Boolean(own?.is_own && !accessToken && !override),
+  };
+}
+
+async function senderNumber(deps: Pick<InboundDeps, 'pool'>, ctx: TenantContext) {
   return withTenant(deps.pool, ctx, async (db) => {
     const { rows } = await db.query<{ phone_number_id: string; is_own: boolean; token_enc: Buffer | null }>(
       `SELECT sn.phone_number_id, sn.client_id IS NOT NULL AS is_own,

@@ -142,7 +142,9 @@ SEEDS.forEach((s, i) => {
       };
       const [enMsg, arMsg] = reply[d.status] ?? reply.in_follow_up!;
       events.push({ kind: 'message', id: `${debtId}-r`, debt_id: debtId, at: ago(d.lastReply), data: {
-        direction: 'inbound', channel: 'whatsapp', ai_generated: false, status: 'received', body: s.lang === 'ar' ? arMsg : enMsg } });
+        direction: 'inbound', channel: 'whatsapp', ai_generated: false, status: 'received', body: s.lang === 'ar' ? arMsg : enMsg,
+        // A person who says they paid usually sends the receipt with it (1.13).
+        media_document_id: d.status === 'paid' ? uuid(8, 100 + debtNo) : null } });
       events.push({ kind: 'message', id: `${debtId}-ai`, debt_id: debtId, at: ago(d.lastReply - 0.02), data: {
         direction: 'outbound', channel: 'whatsapp', ai_generated: true, status: 'read',
         body: s.lang === 'ar'

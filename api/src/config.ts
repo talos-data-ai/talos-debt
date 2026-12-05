@@ -27,6 +27,8 @@ const schema = z.object({
   // WhatsApp Cloud API (Meta). Keep the token only in .env, never in git.
   WHATSAPP_TOKEN: z.string().optional(),
   WHATSAPP_API_VERSION: z.string().default('v21.0'),
+  // Largest picture or file a person may send as a receipt (1.13), in MB.
+  WHATSAPP_MEDIA_MAX_MB: z.coerce.number().int().min(1).max(50).default(10),
   // Development only: send from this phone number id instead of the one stored
   // on the client's sender number (the seed uses a placeholder).
   WHATSAPP_PHONE_NUMBER_ID: z.string().optional(),

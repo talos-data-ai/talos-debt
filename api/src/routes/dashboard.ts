@@ -109,7 +109,8 @@ export function dashboardRoutes(app: FastifyInstance, pool: pg.Pool) {
           `SELECT * FROM (
              SELECT 'message' AS kind, m.id, m.debt_id, m.created_at AS at,
                     jsonb_build_object('direction', m.direction, 'channel', m.channel, 'body', m.body,
-                                       'status', m.status, 'ai_generated', m.ai_generated) AS data
+                                       'status', m.status, 'ai_generated', m.ai_generated,
+                                       'media_document_id', m.media_document_id) AS data
                FROM app.messages m WHERE m.debtor_id = $1
              UNION ALL
              SELECT 'payment', pay.id, pay.debt_id, pay.created_at,

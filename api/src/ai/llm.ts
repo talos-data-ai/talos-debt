@@ -3,9 +3,16 @@
  * configuration (CLAUDE.md). Today: Google Gemini. Tests use a fake.
  */
 
+export interface LlmFile {
+  mimeType: string; // image/jpeg, image/png, image/webp, image/heic or application/pdf
+  data: Buffer;
+}
+
 export interface LlmRequest {
   system: string;
   user: string;
+  /** Pictures or PDFs the model should read with the text (a payment receipt). */
+  files?: LlmFile[];
 }
 
 export interface LlmResponse {
@@ -39,10 +46,18 @@ export class GeminiClient implements LlmClient {
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
         body: JSON.stringify({
           systemInstruction: { parts: [{ text: req.system }] },
-          contents: [{ role: 'user', parts: [{ text: req.user }] }],
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                ...(req.files ?? []).map((f) => ({ inline_data: { mime_type: f.mimeType, data: f.data.toString('base64') } })),
+                { text: req.user },
+              ],
+            },
+          ],
           generationConfig: { responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: 1024 },
         }),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(req.files?.length ? 60_000 : 30_000),
       });
     } catch (err) {
       throw new LlmError(`AI request failed: ${String(err)}`);

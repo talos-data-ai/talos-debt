@@ -107,6 +107,18 @@ describe('notification text', () => {
   it('falls back to the stored title without details', () => {
     expect(notificationText({ ...base, data: null }, (k, v) => translate('en', k, v))).toBe('Fallback title');
   });
+  it('tells staff about a receipt sent again, or any other file, in both languages (1.13)', () => {
+    for (const event of ['receipt_again', 'file_sent'] as const) {
+      const n = { ...base, kind: 'payment_to_review' as const, data: { event, name: 'Rahim', ref: 'DBT-3', debtor_id: 'r1' } };
+      expect(notificationText(n, (k, v) => translate('en', k, v))).toBe(en(`note.${event}`, { name: 'Rahim', ref: 'DBT-3' }));
+      expect(notificationText(n, (k, v) => translate('ar', k, v))).toBe(ar(`note.${event}`, { name: 'Rahim', ref: 'DBT-3' }));
+      expect(notificationLink(n)).toBe('/debtors/r1');
+    }
+    // A receipt that became a payment leads to the approvals, with its amount.
+    const paid = { ...base, kind: 'payment_to_review' as const, data: { event: 'receipt' as const, name: 'Rahim', ref: 'DBT-3', amount: '2100.00', debtor_id: 'r1' } };
+    expect(notificationText(paid, (k, v) => translate('en', k, v))).toBe(en('note.payment_to_review', { name: 'Rahim', ref: 'DBT-3', amount: '2,100' }));
+    expect(notificationLink(paid)).toBe('/approvals');
+  });
   it('links to the debtor when it is about one', () => {
     expect(notificationLink({ ...base, data: { event: 'needs_reply', debtor_id: 'abc' } })).toBe('/debtors/abc');
   });
@@ -273,6 +285,18 @@ describe('pages and actions', () => {
     await user.click(within(dialog).getByRole('button', { name: en('action.payment.submit') }));
     expect(within(dialog).getByLabelText(en('action.payment.amount'))).toHaveAttribute('aria-invalid', 'true');
     expect(calls).toHaveLength(0);
+  });
+
+  it('shows the receipt a debtor sent in the conversation, in both languages (1.13)', async () => {
+    for (const lang of ['en', 'ar'] as const) {
+      const t = lang === 'en' ? en : ar;
+      const { unmount } = renderAt('/debtors?status=paid', { ...demoSource, documentUrl: (id) => `/files/${id}` }, lang);
+      await userEvent.setup().click(await firstDebtorLink());
+      const link = await screen.findByRole('link', { name: t('event.file') });
+      expect(link.getAttribute('href')).toMatch(/^\/files\/8{8}-/);
+      expect(link).toHaveAttribute('target', '_blank');
+      unmount();
+    }
   });
 
   it('pausing needs a reason', async () => {

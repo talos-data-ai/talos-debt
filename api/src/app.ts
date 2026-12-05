@@ -148,7 +148,7 @@ export function buildApp(config: Config, pool: pg.Pool, deps: AppDeps = {}): Fas
 
   // Meta's webhook: no user login; requests are checked by signature instead.
   if (deps.workerPool) {
-    const inbound = { pool, workerPool: deps.workerPool, config, sender: whatsapp, llm, now };
+    const inbound = { pool, workerPool: deps.workerPool, config, sender: whatsapp, llm, now, storage };
     app.register(async (hooks) => webhookRoutes(hooks, inbound, { processInline: deps.processWebhooksInline }));
     const workerPool = deps.workerPool;
     app.register(async (hooks) => billingWebhookRoutes(hooks, { ...billing, workerPool }));

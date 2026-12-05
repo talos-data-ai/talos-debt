@@ -215,7 +215,9 @@ export interface Debtor {
 
 export type TimelineEvent =
   | { kind: 'message'; id: string; debt_id: string | null; at: string;
-      data: { direction: 'inbound' | 'outbound'; channel: string; body: string; status: string; ai_generated: boolean } }
+      data: { direction: 'inbound' | 'outbound'; channel: string; body: string; status: string; ai_generated: boolean;
+        /** A picture or file the person sent (1.13). */
+        media_document_id?: string | null } }
   | { kind: 'payment'; id: string; debt_id: string; at: string;
       data: { amount: Money; method: string; status: 'pending_approval' | 'approved' | 'rejected'; rejection_reason: string | null } }
   | { kind: 'promise'; id: string; debt_id: string; at: string;
@@ -303,7 +305,8 @@ export interface NotificationData {
     | 'najiz_filed' | 'najiz_stopped' | 'najiz_status' | 'setup_done'
     | 'billing_paid' | 'billing_failed' | 'trial_ending' | 'trial_ended' | 'renewal_soon' | 'subscription_cancelled' | 'subscription_ended'
     | 'invoice_ready' | 'credit_note_ready' | 'invoice_rejected' | 'invoice_details_needed'
-    | 'whatsapp_connected' | 'whatsapp_problem' | 'template_refused' | 'whatsapp_name_declined' | 'whatsapp_quality';
+    | 'whatsapp_connected' | 'whatsapp_problem' | 'template_refused' | 'whatsapp_name_declined' | 'whatsapp_quality'
+    | 'receipt_again' | 'file_sent';
   name?: string;
   /** The company's WhatsApp number (whatsapp_*). */
   phone?: string;

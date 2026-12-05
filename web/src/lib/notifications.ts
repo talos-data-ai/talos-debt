@@ -64,6 +64,8 @@ export function notificationText(n: Notification, t: I18n['t'], formatDate?: I18
     case 'template_refused':
     case 'whatsapp_name_declined':
     case 'whatsapp_quality':
+    case 'receipt_again':
+    case 'file_sent':
       return t(`note.${event}`, vars);
     default:
       return n.title;
