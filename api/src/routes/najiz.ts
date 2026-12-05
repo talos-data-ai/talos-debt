@@ -14,6 +14,7 @@ import type { FastifyInstance } from 'fastify';
 import type pg from 'pg';
 import { z } from 'zod';
 import { REVIEWER_ROLES, requireRole, tenantOf } from '../auth.js';
+import { requirePlan } from '../billing/plans.js';
 import { withTenant } from '../db.js';
 import { loadRows, missingOf } from '../legal/case.js';
 import { loadRunView, stopRun } from '../najiz/runs.js';
@@ -45,8 +46,10 @@ const busy = (err: { code?: string; constraint?: string }) => {
 };
 
 export function najizRoutes(app: FastifyInstance, pool: pg.Pool) {
+  // Filing and status checks on Najiz are the Najiz plan (7.7); a run already going can still be followed and stopped.
+  const najizPlan = requirePlan(pool, 'najiz');
   // 5.5: one sign-in, one Nafath approval, every open request read in turn.
-  app.post('/api/najiz/checks', { preHandler: requireRole(REVIEWER_ROLES) }, async (req, reply) => {
+  app.post('/api/najiz/checks', { preHandler: [requireRole(REVIEWER_ROLES), najizPlan] }, async (req, reply) => {
     const body = parseOr400(checkBody, req.body ?? {}, reply);
     if (!body) return;
     const user = req.user!;
@@ -81,7 +84,7 @@ export function najizRoutes(app: FastifyInstance, pool: pg.Pool) {
     return reply.code(201).send({ run: result.run });
   });
 
-  app.post('/api/najiz/runs', { preHandler: requireRole(REVIEWER_ROLES) }, async (req, reply) => {
+  app.post('/api/najiz/runs', { preHandler: [requireRole(REVIEWER_ROLES), najizPlan] }, async (req, reply) => {
     const body = parseOr400(startBody, req.body ?? {}, reply);
     if (!body) return;
     const user = req.user!;

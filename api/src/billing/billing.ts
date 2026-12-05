@@ -6,7 +6,8 @@ import { billingEmail, type BillingEmailFacts, type BillingEmailKind } from './e
 import { GatewayRefused, GatewayUnavailable, type GatewayPayment, type PaymentGateway } from './gateway.js';
 import { invoiceCharge } from './invoices.js';
 import type { ZatcaClient } from './zatca/client.js';
-import { priceFor, toHalalas, type Period, type Plan, type Pricing } from './pricing.js';
+import { changeKind, MIN_CHARGE_HALALAS, upgradePrice } from './plans.js';
+import { clientPrice, toHalalas, type Period, type Plan, type Pricing } from './pricing.js';
 
 /**
  * Subscription payments (step 7.6).
@@ -39,7 +40,7 @@ export interface BillingDeps {
   log?: { info: (o: object, msg: string) => void; error: (o: object, msg: string) => void };
 }
 
-export type ChargeReason = 'trial_end' | 'renewal' | 'retry' | 'pay_now';
+export type ChargeReason = 'trial_end' | 'renewal' | 'retry' | 'pay_now' | 'upgrade';
 
 export type ChargeOutcome =
   | { status: 'paid'; chargeId: string }
@@ -81,6 +82,12 @@ interface ClientBilling {
   next_charge_at: Date | null;
   cancel_at_period_end: boolean;
   timezone: string;
+  /** A company's own price (7.7): both or none. */
+  custom_monthly: string | null;
+  custom_yearly: string | null;
+  /** A change chosen during a paid period, made when it ends (7.7). */
+  next_plan: Plan | null;
+  next_billing_period: Period | null;
 }
 
 export const billingLink = (config: Config) => `${config.APP_URL.replace(/\/+$/, '')}/settings/billing`;
@@ -89,6 +96,7 @@ async function loadClient(db: Db, lock = false): Promise<ClientBilling> {
   return (
     await db.query<ClientBilling>(
       `SELECT id, plan, billing_period, billing_status, paid_until, next_charge_at, cancel_at_period_end, timezone,
+              custom_monthly, custom_yearly, next_plan, next_billing_period,
               CASE WHEN trial_ends_at IS NULL THEN NULL ELSE app.free_until(trial_ends_at, founding_member) END AS free_until
          FROM app.clients WHERE id = app.current_client_id() ${lock ? 'FOR UPDATE' : ''}`,
     )
@@ -108,6 +116,8 @@ export function dueReason(c: ClientBilling, now: Date, asked: ChargeReason): Cha
       return c.billing_status === 'unpaid' && c.next_charge_at !== null && c.next_charge_at <= now ? 'retry' : null;
     case 'pay_now':
       return c.billing_status === 'unpaid' || c.billing_status === 'cancelled' || freeOver || periodOver ? 'pay_now' : null;
+    case 'upgrade':
+      return null; // only through upgradePlan
   }
 }
 
@@ -179,11 +189,23 @@ export async function chargeClient(
     ).rows[0];
     if (!card) return { status: 'no_card' as const };
 
+    // A plan change chosen during the period that has now ended (7.7) is made first,
+    // so this charge is for the new plan.
+    if (c.next_plan && c.next_billing_period && !(c.paid_until && c.paid_until > now)) {
+      await db.query(
+        `UPDATE app.clients SET plan = next_plan, billing_period = next_billing_period, next_plan = NULL, next_billing_period = NULL
+          WHERE id = app.current_client_id()`,
+      );
+      await audit(db, 'billing.plan_changed', { from: c.plan, to: c.next_plan, period: c.next_billing_period, when: 'renewal' }, by);
+      c.plan = c.next_plan;
+      c.billing_period = c.next_billing_period;
+    }
+
     // A period starts when the last one ended (or the free time), unless the company has
     // gone without the service for more than a day: then it starts now.
     const dueAt = c.billing_status === 'active' ? c.paid_until : c.billing_status === 'trial' ? c.free_until : null;
     const start = dueAt && dueAt.getTime() > now.getTime() - DAY ? dueAt : now;
-    const price = priceFor(pricing, c.plan, c.billing_period);
+    const price = clientPrice(pricing, c, c.plan, c.billing_period);
     const row = (
       await db.query<ChargeRow>(
         `INSERT INTO app.billing_charges (client_id, card_id, reason, plan, billing_period, amount, vat_amount,
@@ -211,7 +233,10 @@ export async function sendCharge(deps: BillingDeps, row: ChargeRow, token: strin
       givenId: row.id,
       token,
       amount: toHalalas(row.amount),
-      description: `Talos Debt Collection: ${row.plan} plan, ${row.billing_period}`,
+      description:
+        row.reason === 'upgrade'
+          ? `Talos Debt Collection: upgrade to the ${row.plan} plan for the rest of the period`
+          : `Talos Debt Collection: ${row.plan} plan, ${row.billing_period}`,
       callbackUrl: billingLink(deps.config),
       metadata: { client_id: row.client_id, charge_id: row.id },
     });
@@ -281,6 +306,27 @@ export async function finishCharge(deps: BillingDeps, row: ChargeRow, r: Result,
         lastFour: card?.last_four,
       };
 
+      // An upgrade (7.7) pays for a bigger plan for the rest of the period: the plan
+      // changes when it is paid, and a failure changes nothing (the period is paid).
+      if (row.reason === 'upgrade') {
+        if (!r.ok) {
+          await audit(db, 'billing.upgrade_failed', { charge_id: row.id, amount: row.amount, plan: row.plan, code: r.code }, row.requested_by);
+          if (r.code !== 'declined') deps.log?.error({ charge: row.id, code: r.code }, 'upgrade charge failed');
+          return { status: 'failed', chargeId: row.id, code: r.code, message: r.message };
+        }
+        // Another period chosen with the bigger plan starts at the renewal.
+        await db.query(
+          `UPDATE app.clients SET plan = $1,
+                  next_plan = CASE WHEN $2 <> billing_period THEN $1 END, next_billing_period = CASE WHEN $2 <> billing_period THEN $2 END
+            WHERE id = app.current_client_id()`,
+          [row.plan, row.billing_period],
+        );
+        await audit(db, 'billing.plan_changed', { from: c.plan, to: row.plan, when: 'now', charge_id: row.id, amount: row.amount }, row.requested_by);
+        await notify(db, now, `Plan changed to ${row.plan}`, { event: 'plan_changed', plan: row.plan, amount: row.amount, charge_id: row.id });
+        mails.push({ to, kind: 'paid', facts });
+        return { status: 'paid', chargeId: row.id };
+      }
+
       if (r.ok) {
         await db.query(
           `UPDATE app.clients
@@ -302,7 +348,7 @@ export async function finishCharge(deps: BillingDeps, row: ChargeRow, r: Result,
         (
           await db.query<{ n: string }>(
             `SELECT count(*) AS n FROM app.billing_charges
-              WHERE status = 'failed' AND reason <> 'pay_now'
+              WHERE status = 'failed' AND reason NOT IN ('pay_now', 'upgrade')
                 AND created_at > coalesce((SELECT max(created_at) FROM app.billing_charges WHERE status = 'paid'), '-infinity')`,
           )
         ).rows[0]!.n,
@@ -553,7 +599,8 @@ async function applyNotice(deps: BillingDeps, clientId: string, action: Exclude<
         if (c.billing_status !== 'active' || !c.paid_until || !deps.pricing) return false;
         if (!(await set(`renewal_notice_for = paid_until`, [], 'AND renewal_notice_for IS DISTINCT FROM paid_until'))) return false;
         const card = (await db.query<{ brand: string; last_four: string }>(`SELECT brand, last_four FROM app.billing_cards WHERE status = 'active'`)).rows[0];
-        const amount = priceFor(deps.pricing, c.plan, c.billing_period).amount;
+        // A change chosen for the renewal (7.7) is what will be charged.
+        const amount = clientPrice(deps.pricing, c, c.next_plan ?? c.plan, c.next_billing_period ?? c.billing_period).amount;
         await notify(db, now, 'Your yearly plan renews soon', { event: 'renewal_soon', date: c.paid_until, amount });
         mails.push({ to, kind: 'renewal_soon', facts: { ...facts, date: c.paid_until, amount, brand: card?.brand, lastFour: card?.last_four } });
         return true;
@@ -592,3 +639,109 @@ export async function cancelEmail(deps: BillingDeps, db: Db, endsAt: Date | null
 }
 
 export { sendMails };
+
+// ------------------------------------------------------------------ plans (7.7)
+
+/** The paid period running now (from the last paid charge), for working out an upgrade. */
+export async function currentPeriod(db: Db, c: { paid_until: Date | null; billing_period: Period }): Promise<{ start: Date; end: Date } | null> {
+  if (!c.paid_until) return null;
+  const row = (
+    await db.query<{ period_start: Date; period_end: Date }>(
+      `SELECT period_start, period_end FROM app.billing_charges
+        WHERE status = 'paid' AND reason <> 'upgrade' ORDER BY period_end DESC LIMIT 1`,
+    )
+  ).rows[0];
+  if (row && row.period_end.getTime() === c.paid_until.getTime()) return { start: row.period_start, end: row.period_end };
+  const start = new Date(c.paid_until);
+  if (c.billing_period === 'yearly') start.setUTCFullYear(start.getUTCFullYear() - 1);
+  else start.setUTCMonth(start.getUTCMonth() - 1);
+  return { start, end: c.paid_until };
+}
+
+export type PlanChange =
+  | { status: 'changed'; when: 'now' | 'renewal'; at: Date | null }
+  | { status: 'kept' }
+  | { status: 'custom' | 'cancelling' }
+  | ChargeOutcome;
+
+/**
+ * Change the company's plan and period (owners and admins). See plans.ts for
+ * when a change happens. An upgrade during a paid period is charged here (the
+ * provider is called outside any transaction) and the plan changes once paid.
+ */
+export async function changePlan(deps: BillingDeps, clientId: string, userId: string, plan: Plan, period: Period): Promise<PlanChange> {
+  const now = deps.now();
+  const step = await withTenant(deps.pool, { clientId, userId, actorType: 'system' }, async (db): Promise<PlanChange | { status: 'upgrade' }> => {
+    const c = await loadClient(db, true);
+    if (c.custom_monthly) return { status: 'custom' };
+    if (c.cancel_at_period_end) return { status: 'cancelling' };
+    const kind = changeKind(c, plan, period, now);
+    if (kind === 'current') {
+      if (!c.next_plan) return { status: 'kept' };
+      await db.query(`UPDATE app.clients SET next_plan = NULL, next_billing_period = NULL WHERE id = app.current_client_id()`);
+      await audit(db, 'billing.plan_change_dropped', { plan: c.next_plan, period: c.next_billing_period }, userId);
+      return { status: 'kept' };
+    }
+    if (kind === 'now') {
+      await db.query(
+        `UPDATE app.clients SET plan = $1, billing_period = $2, next_plan = NULL, next_billing_period = NULL WHERE id = app.current_client_id()`,
+        [plan, period],
+      );
+      await audit(db, 'billing.plan_changed', { from: c.plan, to: plan, period, when: 'now' }, userId);
+      return { status: 'changed', when: 'now', at: null };
+    }
+    if (kind === 'renewal') {
+      await db.query(`UPDATE app.clients SET next_plan = $1, next_billing_period = $2 WHERE id = app.current_client_id()`, [plan, period]);
+      await audit(db, 'billing.plan_change_planned', { from: c.plan, to: plan, period, at: c.paid_until }, userId);
+      return { status: 'changed', when: 'renewal', at: c.paid_until };
+    }
+    return { status: 'upgrade' };
+  });
+  if (step.status !== 'upgrade') return step;
+  return upgradePlan(deps, clientId, userId, plan, period);
+}
+
+/**
+ * Move to a bigger plan now, paying the difference for the rest of the paid
+ * period. The charge keeps the period chosen: if it is not the current one,
+ * it starts at the renewal (the difference is worked out on the current one).
+ */
+export async function upgradePlan(deps: BillingDeps, clientId: string, userId: string, plan: Plan, period: Period): Promise<PlanChange> {
+  const { gateway, pricing } = deps;
+  if (!gateway || !pricing) return { status: 'not_configured' };
+  const now = deps.now();
+  const started = await withTenant(deps.pool, { clientId, userId, actorType: 'system' }, async (db) => {
+    const c = await loadClient(db, true);
+    if (changeKind(c, plan, period, now) !== 'upgrade' || c.custom_monthly || c.cancel_at_period_end) return { status: 'not_due' as const };
+    const running = (await currentPeriod(db, c))!;
+    const price = upgradePrice(pricing, c, plan, running, now);
+    if (toHalalas(price.amount) < MIN_CHARGE_HALALAS) {
+      // A few hours left: not worth a card payment.
+      await db.query(
+        `UPDATE app.clients SET plan = $1,
+                next_plan = CASE WHEN $2 <> billing_period THEN $1 END, next_billing_period = CASE WHEN $2 <> billing_period THEN $2 END
+          WHERE id = app.current_client_id()`,
+        [plan, period],
+      );
+      await audit(db, 'billing.plan_changed', { from: c.plan, to: plan, when: 'now', amount: '0.00' }, userId);
+      return { status: 'free' as const };
+    }
+    const card = (await db.query<{ id: string; token: string }>(`SELECT id, token FROM app.billing_cards WHERE status = 'active'`)).rows[0];
+    if (!card) return { status: 'no_card' as const };
+    const row = (
+      await db.query<ChargeRow>(
+        `INSERT INTO app.billing_charges (client_id, card_id, reason, plan, billing_period, amount, vat_amount,
+                                          period_start, period_end, requested_by, created_at)
+         VALUES (app.current_client_id(), $1, 'upgrade', $2, $3, $4, $5, $6, $7, $8, $6)
+         ON CONFLICT (client_id) WHERE status = 'sending' DO NOTHING
+         RETURNING *`,
+        [card.id, plan, period, price.amount, price.vat, now, c.paid_until, userId],
+      )
+    ).rows[0];
+    if (!row) return { status: 'busy' as const };
+    return { status: 'started' as const, row, token: card.token };
+  });
+  if (started.status === 'free') return { status: 'changed', when: 'now', at: null };
+  if (started.status !== 'started') return started;
+  return sendCharge(deps, started.row, started.token);
+}

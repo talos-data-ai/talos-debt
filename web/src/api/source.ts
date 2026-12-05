@@ -7,7 +7,7 @@ import type { Conversation,
   OnboardingInput,
   SignUpInput,
   Billing, BillingGateway, CardInput, CardResult, InvoiceDetailsInput, Invoices,
-  WhatsAppConnection, WhatsAppSignup, WhatsAppStop,
+  WhatsAppConnection, WhatsAppSignup, WhatsAppStop, PlanKey, BillingPeriod, PlanChangeResult,
 } from './types';
 
 export interface DebtQuery {
@@ -50,6 +50,8 @@ export interface DataSource {
   uploadOnboardingFile(kind: OnboardingFileKind, file: File): Promise<Onboarding>;
   /** The authorization letter (Arabic and English, Word) for the owner to fill in, sign and stamp. */
   authorizationTemplateUrl(): string;
+  /** The same letter with the company's details filled in (7.5c): owners and admins only. */
+  authorizationLetterUrl(): string;
   totals(): Promise<Totals>;
   summary(): Promise<Summary>;
   debts(q: DebtQuery): Promise<DebtPage>;
@@ -110,6 +112,8 @@ export interface DataSource {
   confirmCard(token?: string): Promise<CardResult>;
   payNow(): Promise<{ payment: 'paid' | 'pending' }>;
   setCancel(cancel: boolean): Promise<{ ends_at: string | null }>;
+  /** Change plan or period (7.7): now, at the renewal, or a bigger plan now paying the days left. */
+  changePlan(plan: PlanKey, period: BillingPeriod): Promise<PlanChangeResult>;
   /** Tax invoices (7.8): the company's invoices and the details printed on them. */
   invoices(): Promise<Invoices>;
   saveInvoiceDetails(input: InvoiceDetailsInput): Promise<Invoices & { issued: number }>;
@@ -152,6 +156,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly fields: { field: string; message: string }[] = [],
+    /** The facts that came with the refusal, such as the plan's limit (7.7). */
+    readonly details: Record<string, unknown> = {},
   ) {
     super(message);
   }

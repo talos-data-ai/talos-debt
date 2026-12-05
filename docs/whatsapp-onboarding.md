@@ -38,7 +38,7 @@ Sal asked Claude to decide these; Sal reviews them later.
 4. **No legal steps on WhatsApp at all,** not in templates and not in the AI's replies: no courts, Najiz, lawsuits or "legal procedures". Legal steps stay in the dashboard and on Najiz, where the company decides them. The last WhatsApp reminder says only that it is the last reminder by WhatsApp. If a debtor asks about legal steps or refuses to pay, the AI says a team member will follow up and hands the conversation to a person. `checkReply` refuses any reply with those words (`api/src/agent/decision.ts`).
 5. **Always a way to answer:** every message invites a receipt, a payment date, or "the amount is not right" (which opens a dispute and stops the reminders).
 6. **Meta's text rules:** a variable never starts or ends a template (a full stop after it still counts as the end), two variables never sit side by side, and they are numbered {{1}}, {{2}}... in order. Meta refuses such a template at once. `templateBodyProblem` (`api/src/whatsapp/meta-connect.ts`) checks this, and a test runs it on every one of Talos's templates (migration 0015 fixed two English ones).
-7. **Languages:** Arabic and English now (migration `0014_default_templates.sql`). Urdu, Bengali and Hindi only after a native speaker checks them; until then those debtors get Arabic, then English.
+7. **Languages:** Arabic and English (migration `0014_default_templates.sql`). Urdu, Bengali and Hindi are written (`0021_more_template_languages.sql`) but go to companies and Meta only after a native speaker checks them (`docs/template-review.md`), by adding the language to `WHATSAPP_TEMPLATE_LANGUAGES`; until then those debtors get Arabic, then English.
 
 ### The text for Meta's App Review
 

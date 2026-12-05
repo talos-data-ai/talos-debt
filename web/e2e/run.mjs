@@ -789,6 +789,12 @@ await step('sign up in Arabic: one plan only, the account and the terms, then se
   await page.getByRole('button', { name: new RegExp(t['welcome.step.authorization']) }).click();
   const letter = page.getByRole('link', { name: t['welcome.authDownload'] });
   assert.equal(await letter.getAttribute('download'), 'authorization-letter.docx');
+  // The owner's letter comes from the API with the company's details in it (7.5c).
+  assert.equal(await letter.getAttribute('href'), '/api/onboarding/authorization-letter');
+  const filled = await page.request.get(`${APP}/api/onboarding/authorization-letter`);
+  assert.equal(filled.status(), 200);
+  assert.match(filled.headers()['content-type'], /wordprocessingml/);
+  assert.equal((await filled.body()).subarray(0, 2).toString(), 'PK', 'the letter is a Word file');
   await page.getByLabel(t['welcome.file.authorization']).setInputFiles(join(FILES, 'note.pdf'));
   await page.getByRole('button', { name: t['welcome.next'] }).click();
   const after = (await api('/api/onboarding')).onboarding;
@@ -880,6 +886,33 @@ await step('sign up in Arabic: one plan only, the account and the terms, then se
   await page.getByRole('button', { name: t['billing.keep'] }).click();
   await page.getByRole('button', { name: t['billing.cancel.title'] }).waitFor();
   assert.equal((await api('/api/billing')).cancel_at_period_end, false);
+
+  // Plans (7.7): the active debtors the plan covers, and a new plan during the trial, at once.
+  const before = await api('/api/billing');
+  assert.equal(before.plan, 'najiz');
+  await page.getByRole('meter').waitFor();
+  await page.getByRole('button', { name: t['billing.changePlan'] }).click();
+  const chooser = page.getByRole('dialog');
+  await chooser.getByRole('radio', { name: t['plan.follow_up'] }).check();
+  await axe(page, 'billing ar change plan');
+  await chooser.getByRole('button', { name: t['plan.change.confirmNow'].replace('{plan}', t['plan.follow_up']) }).click();
+  await chooser.waitFor({ state: 'detached' });
+  assert.equal((await api('/api/billing')).plan, 'follow_up');
+  assert.deepEqual((await api('/api/billing')).charges, [], 'a change during the trial charges nothing');
+  // On Follow-up the legal file is read, not acted on; the API refuses the actions too.
+  await page.goto(`${APP}/legal`);
+  await page.getByText(t['plan.needed.legal']).waitFor();
+  await axe(page, 'legal ar follow-up plan');
+  const pack = await page.request.post(`${APP}/api/legal/${DEBT.rahim}/pack`, { headers: { 'x-talos': '1' } });
+  assert.equal(pack.status(), 402);
+  assert.equal((await pack.json()).error, 'plan_needed');
+  // Back to Najiz.
+  await page.goto(`${APP}/settings/billing`);
+  await page.getByRole('button', { name: t['billing.changePlan'] }).click();
+  await chooser.getByRole('radio', { name: t['plan.najiz'] }).check();
+  await chooser.getByRole('button', { name: t['plan.change.confirmNow'].replace('{plan}', t['plan.najiz']) }).click();
+  await chooser.waitFor({ state: 'detached' });
+  assert.equal((await api('/api/billing')).plan, 'najiz');
   await page.context().close();
 });
 

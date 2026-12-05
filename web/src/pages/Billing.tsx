@@ -3,18 +3,20 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../api/source';
 import { useQueryClient } from '@tanstack/react-query';
-import { useBilling, useInvoices, useMe, usePayNow, useSaveInvoiceDetails, useSetCancel, useSource } from '../api/hooks';
-import type { Billing, BillingCharge, CardInput, InvoiceDetailsInput, InvoiceField, InvoiceItem, Invoices } from '../api/types';
+import { useBilling, useChangePlan, useInvoices, useMe, usePayNow, useSaveInvoiceDetails, useSetCancel, useSource } from '../api/hooks';
+import type { Billing, BillingCharge, BillingPeriod, CardInput, InvoiceDetailsInput, InvoiceField, InvoiceItem, Invoices, PlanKey, PlanOption } from '../api/types';
 import { ErrorState, Loading } from '../components/bits';
 import { Dialog, Field, FormError, errorText, useToast } from '../components/ui';
 import { useI18n, type MessageKey } from '../i18n';
 import { groupDigits } from '../lib/money';
-import { sitePage } from './SignUp';
+import { PLANS } from '../lib/plans';
+import { PeriodPick, sitePage } from './SignUp';
 
 /**
  * Settings, then Billing (7.6): the plan and where the company is in its
- * period, the card, the payments, the tax invoices and the details printed
- * on them (7.8), and cancelling. For owners and admins.
+ * period, the active debtors it covers and changing plan (7.7), the card,
+ * the payments, the tax invoices and the details printed on them (7.8), and
+ * cancelling. For owners and admins.
  *
  * The card form sends the card straight to the payment provider from the
  * browser; the API only ever gets a token. One moment of motion: the line of
@@ -123,6 +125,9 @@ function PlanPanel({ b }: { b: Billing }) {
   const day = (iso: string | null) => (iso ? formatDate(iso, { day: 'numeric', month: 'long', year: 'numeric' }) : '');
   const amount = b.price ? money(t, b.price.amount) : '';
   const last4 = b.card?.last_four ?? '';
+  const [choosing, setChoosing] = useState(false);
+  // Changing plan (7.7): not with the company's own price, nor while it is cancelling (keep the subscription first).
+  const canChange = b.options.length > 0 && !b.cancel_at_period_end;
 
   const lines: string[] = [];
   if (stage === 'trial') {
@@ -130,7 +135,9 @@ function PlanPanel({ b }: { b: Billing }) {
     lines.push(b.card && b.price ? t('billing.line.trialCard', { date: day(b.free_until), amount, last4 }) : t('billing.line.trialNoCard'));
   }
   if (stage === 'trialOver') lines.push(t('billing.line.trialOver'));
-  if (stage === 'active' && b.price && b.card) lines.push(t('billing.line.active', { date: day(b.paid_until), amount, last4 }));
+  // The renewal is for the plan chosen for it, if a change waits (7.7).
+  const renewal = b.renewal_price ? money(t, b.renewal_price.amount) : amount;
+  if (stage === 'active' && b.price && b.card) lines.push(t('billing.line.active', { date: day(b.paid_until), amount: renewal, last4 }));
   if (stage === 'cancelling') lines.push(t('billing.line.cancelling', { date: day(b.paid_until ?? b.free_until) }));
   if (stage === 'unpaid') {
     lines.push(t('billing.line.unpaid'));
@@ -186,16 +193,176 @@ function PlanPanel({ b }: { b: Billing }) {
           <p key={l}>{l}</p>
         ))}
       </div>
+      <PlanUsage b={b} />
+      <NextChange b={b} />
+      {b.custom_price && <p className="billing-custom">{t('billing.custom', { limit: b.debtor_limit })}</p>}
       <FormError message={error} />
-      {(stage === 'unpaid' || stage === 'ended' || stage === 'trialOver') && b.card && b.can_pay && b.price && (
+      {(((stage === 'unpaid' || stage === 'ended' || stage === 'trialOver') && b.card && b.can_pay && b.price) || canChange) && (
         <div className="billing-actions">
-          <button type="button" className="btn btn-primary" onClick={payNow} disabled={pay.isPending}>
-            {stage === 'ended' ? t('billing.subscribeAgain') : t('billing.payNow', { amount })}
-          </button>
+          {(stage === 'unpaid' || stage === 'ended' || stage === 'trialOver') && b.card && b.can_pay && b.price && (
+            <button type="button" className="btn btn-primary" onClick={payNow} disabled={pay.isPending}>
+              {stage === 'ended' ? t('billing.subscribeAgain') : t('billing.payNow', { amount })}
+            </button>
+          )}
+          {canChange && (
+            <button type="button" className="btn btn-quiet" onClick={() => setChoosing(true)}>
+              {t('billing.changePlan')}
+            </button>
+          )}
         </div>
       )}
+      {choosing && <PlanDialog b={b} onClose={() => setChoosing(false)} />}
       {!b.gateway && <p className="callout">{t('billing.notConfigured')}</p>}
     </section>
+  );
+}
+
+/** How many active debtors the plan covers, and how many there are (7.7). */
+function PlanUsage({ b }: { b: Billing }) {
+  const { t } = useI18n();
+  const full = b.active_debtors >= b.debtor_limit;
+  const pct = Math.min(100, (b.active_debtors / b.debtor_limit) * 100);
+  return (
+    <div className={`plan-usage${full ? ' is-full' : ''}`}>
+      <div className="plan-usage-head">
+        <span className="plan-usage-count">{t('billing.debtors', { count: b.active_debtors, limit: b.debtor_limit })}</span>
+      </div>
+      <div className="plan-usage-track" role="meter" aria-valuemin={0} aria-valuemax={b.debtor_limit} aria-valuenow={b.active_debtors}
+        aria-label={t('billing.debtors', { count: b.active_debtors, limit: b.debtor_limit })}>
+        <span className="plan-usage-fill" style={{ inlineSize: `${pct.toFixed(1)}%` }} />
+      </div>
+      <p className="plan-usage-note">{full ? t('billing.debtorsFull') : t('billing.debtorsNote', { limit: b.debtor_limit })}</p>
+    </div>
+  );
+}
+
+/** A change chosen during the paid period, made when it ends, with a way to keep the plan. */
+function NextChange({ b }: { b: Billing }) {
+  const { t, formatDate } = useI18n();
+  const change = useChangePlan();
+  const toast = useToast();
+  const [error, setError] = useState<string | null>(null);
+  if (!b.next_plan || !b.next_billing_period || !b.paid_until) return null;
+  const keep = () => {
+    setError(null);
+    change.mutateAsync({ plan: b.plan, period: b.billing_period })
+      .then(() => toast(t('plan.change.kept', { plan: t(`plan.${b.plan}` as MessageKey) })))
+      .catch((err) => setError(errorText(err, t)));
+  };
+  return (
+    <div className="plan-next" role="status">
+      <p>
+        {t('billing.nextChange', {
+          date: formatDate(b.paid_until, { day: 'numeric', month: 'long', year: 'numeric' }),
+          plan: t(`plan.${b.next_plan}` as MessageKey),
+          period: t(b.next_billing_period === 'yearly' ? 'billing.yearly' : 'billing.monthly'),
+          amount: b.renewal_price ? money(t, b.renewal_price.amount) : '',
+        })}
+      </p>
+      <button type="button" className="btn btn-quiet btn-small" onClick={keep} disabled={change.isPending}>
+        {t('billing.keepPlan', { plan: t(`plan.${b.plan}` as MessageKey) })}
+      </button>
+      <FormError message={error} />
+    </div>
+  );
+}
+
+const RANK: Record<PlanKey, number> = { follow_up: 0, legal: 1, najiz: 2 };
+
+/**
+ * Choosing another plan or period (7.7). Each card says what choosing it
+ * would do: at once, at the renewal, or at once paying the days left.
+ */
+function PlanDialog({ b, onClose }: { b: Billing; onClose: () => void }) {
+  const { t, formatDate } = useI18n();
+  const change = useChangePlan();
+  const toast = useToast();
+  const [period, setPeriod] = useState<BillingPeriod>(b.next_billing_period ?? b.billing_period);
+  const [plan, setPlan] = useState<PlanKey>(b.next_plan ?? b.plan);
+  const [error, setError] = useState<string | null>(null);
+  const day = (iso: string | null) => (iso ? formatDate(iso, { day: 'numeric', month: 'long', year: 'numeric' }) : '');
+  const name = (p: PlanKey) => t(`plan.${p}` as MessageKey);
+  const option = (p: PlanKey) => b.options.find((o) => o.plan === p && o.period === period)!;
+  const chosen = option(plan);
+
+  const effect = (o: PlanOption): string => {
+    const amount = money(t, o.price.amount);
+    switch (o.change) {
+      case 'current':
+        return t('plan.change.same');
+      case 'now':
+        return b.billing_status === 'trial' && b.free_until && new Date(b.free_until).getTime() > Date.now()
+          ? t('plan.change.nowTrial', { date: day(b.free_until) })
+          : t('plan.change.now', { amount });
+      case 'upgrade':
+        return o.due_now
+          ? t('plan.change.upgrade', { due: money(t, o.due_now.amount), last4: b.card?.last_four ?? '', amount })
+          : t('plan.change.upgradeFree');
+      case 'renewal':
+        return t('plan.change.renewal', { date: day(b.paid_until) });
+    }
+  };
+  const confirmLabel =
+    chosen.change === 'current' ? t('billing.keepPlan', { plan: name(plan) })
+    : chosen.change === 'upgrade' && chosen.due_now ? t('plan.change.confirmPay', { amount: money(t, chosen.due_now.amount) })
+    : chosen.change === 'renewal' ? t('plan.change.confirmLater', { date: day(b.paid_until) })
+    : t('plan.change.confirmNow', { plan: name(plan) });
+  const unchanged = chosen.change === 'current' && !b.next_plan;
+
+  const submit = () => {
+    setError(null);
+    change
+      .mutateAsync({ plan, period })
+      .then((r) => {
+        toast(
+          r.status === 'kept' ? t('plan.change.kept', { plan: name(plan) })
+          : r.when === 'renewal' ? t('plan.change.doneLater', { plan: name(plan), date: day(r.at) })
+          : t('plan.change.doneNow', { plan: name(plan) }),
+        );
+        onClose();
+      })
+      .catch((err) => setError(failureText(err, t)));
+  };
+
+  return (
+    <Dialog
+      open
+      wide
+      onClose={onClose}
+      title={t('plan.change.title')}
+      footer={
+        <>
+          <button type="button" className="btn btn-quiet" onClick={onClose}>{t('common.cancel')}</button>
+          <button type="button" className="btn btn-primary" onClick={submit} disabled={unchanged || change.isPending}>{confirmLabel}</button>
+        </>
+      }
+    >
+      <p className="muted plan-change-lead">{t('plan.change.lead', { limit: b.debtor_limit })}</p>
+      <PeriodPick value={period} onChange={setPeriod} />
+      <div className="plan-cards plan-cards-compact" role="radiogroup" aria-label={t('plan.change.title')}>
+        {PLANS.map((p) => {
+          const o = option(p);
+          const on = plan === p;
+          return (
+            <label key={p} className={`plan-card${on ? ' is-on' : ''}${p === 'najiz' ? ' plan-card-legal' : ''}`}>
+              <span className="plan-card-head">
+                <input type="radio" name="change-plan" value={p} checked={on} onChange={() => setPlan(p)} aria-labelledby={`change-${p}-name`} aria-describedby={`change-${p}-effect`} />
+                <span className="plan-radio" aria-hidden="true">{on && <Check size={14} strokeWidth={3} />}</span>
+                <span className="plan-card-name" id={`change-${p}-name`}>{name(p)}</span>
+                {o.change === 'current' && <span className="plan-card-state is-on">{t('plan.change.current')}</span>}
+              </span>
+              <span className="plan-card-for">{t(`plan.${p}.for` as MessageKey)}</span>
+              <span className="plan-card-price">
+                <strong>{money(t, o.price.amount)}</strong> {t(period === 'yearly' ? 'billing.perYear' : 'billing.perMonth')}
+              </span>
+              <span className="plan-card-effect" id={`change-${p}-effect`}>{effect(o)}</span>
+            </label>
+          );
+        })}
+      </div>
+      {RANK[plan] < RANK[b.plan] && <p className="callout">{t('plan.change.less')}</p>}
+      <FormError message={error} />
+    </Dialog>
   );
 }
 
@@ -444,6 +611,9 @@ function History({ charges }: { charges: BillingCharge[] }) {
                   <td>{formatDate(c.created_at, short)}</td>
                   <td>
                     {t('billing.history.range', { from: formatDate(c.period_start, { day: 'numeric', month: 'short' }), to: formatDate(c.period_end, short) })}
+                    {c.reason === 'upgrade' && (
+                      <span className="billing-why">{t('billing.charge.upgrade')}: {t(`plan.${c.plan}` as MessageKey)}</span>
+                    )}
                   </td>
                   <td className="num">{money(t, c.amount)}</td>
                   <td>{c.last_four ? <bdi dir="ltr">•••• {c.last_four}</bdi> : ''}</td>

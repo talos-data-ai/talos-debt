@@ -58,8 +58,9 @@ export interface TestApp {
 export async function startApp(env: Record<string, string> = {}): Promise<TestApp> {
   const admin = new pg.Pool({ connectionString: ADMIN_URL });
   await admin.query(
-    `INSERT INTO app.clients (id, legal_name, cr_number, owner_name, owner_phone, owner_email, status)
-     VALUES ($1, 'Other Phase 3 Client', '0000000088', 'Other', '+966500000288', 'p3@test.example', 'active')
+    // On the same plan as the sample company, so tests of what another company sees are not stopped by its plan (7.7).
+    `INSERT INTO app.clients (id, legal_name, cr_number, owner_name, owner_phone, owner_email, status, plan)
+     VALUES ($1, 'Other Phase 3 Client', '0000000088', 'Other', '+966500000288', 'p3@test.example', 'active', 'najiz')
      ON CONFLICT DO NOTHING`,
     [OTHER_CLIENT],
   );
