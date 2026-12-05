@@ -75,6 +75,10 @@ export interface DataSource {
   replyToDebtor(debtorId: string, text: string): Promise<void>;
   /** on = false: take over (the assistant stops answering); on = true: hand back. */
   setAssistant(debtorId: string, on: boolean): Promise<Conversation>;
+  /** Send a reply held outside working hours now, edited or not (1.11). */
+  sendHeldReply(id: string, text?: string): Promise<void>;
+  /** Do not send a held reply. */
+  dropHeldReply(id: string): Promise<void>;
   resumeDebt(debtId: string): Promise<void>;
   recordPayment(debtId: string, input: PaymentInput): Promise<void>;
   markRead(ids: string[] | 'all'): Promise<void>;

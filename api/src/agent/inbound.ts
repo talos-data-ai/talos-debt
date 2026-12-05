@@ -8,6 +8,7 @@ import { loadRules, localDayAndTime, withinWorkingHours } from '../whatsapp/outb
 import { sealFor } from '../whatsapp/seal.js';
 import { checkReply, FALLBACK_REPLY, parseDecision, type Decision } from './decision.js';
 import { buildSystemPrompt, buildUserPrompt, type AgentContext, type AgentDebt } from './prompt.js';
+import { holdReply, replaceWaiting } from './held.js';
 import { readReceipt, recordReceipt, storeReceiptFile, type ReceiptFile, type ReceiptOutcome } from './receipt-flow.js';
 
 export interface InboundDeps {
@@ -237,14 +238,17 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   if (intent && ['payment_claimed', 'dispute', 'wrong_person', 'opt_out'].includes(intent)) needsHuman = true;
   if (msg.hasMedia) needsHuman = true;
 
-  const canSendNow =
-    !staffHandling &&
-    Boolean(deps.sender) &&
-    (deps.config.NODE_ENV === 'production' || Boolean(deps.config.WHATSAPP_DEV_REDIRECT_TO)) &&
-    (deps.config.AGENT_REPLY_OUTSIDE_HOURS || withinWorkingHours(now, rules));
+  const senderReady =
+    Boolean(deps.sender) && (deps.config.NODE_ENV === 'production' || Boolean(deps.config.WHATSAPP_DEV_REDIRECT_TO));
+  const inHours = deps.config.AGENT_REPLY_OUTSIDE_HOURS || withinWorkingHours(now, rules);
+  const canSendNow = !staffHandling && senderReady && inHours;
+  // Outside working hours the reply waits for the next working time (1.11).
+  const holdForHours = !staffHandling && senderReady && !inHours;
 
   // 4. Record the decision and act on it.
   const acted = await withTenant(deps.pool, ctx, async (db) => {
+    // A new message makes any reply still waiting out of date (1.11).
+    await replaceWaiting(db, who.debtor_id);
     await db.query(
       `INSERT INTO ai.agent_runs (client_id, debtor_id, message_id, purpose, model, input_tokens, output_tokens,
                                   cost_usd, output, needs_human)
@@ -380,6 +384,16 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
       );
     }
 
+    if (holdForHours) {
+      await holdReply(db, {
+        debtorId: who.debtor_id,
+        debtId: debt?.id ?? null,
+        phoneId: who.phone_id,
+        inboundMessageId: messageId,
+        body: replyText,
+        aiGenerated: Boolean(decision) && !problem,
+      });
+    }
     if (!canSendNow) return { replyMessageId: undefined };
     const reply = await db.query<{ id: string }>(
       `INSERT INTO app.messages (client_id, debtor_id, debt_id, phone_id, channel, direction, body, ai_generated, status)

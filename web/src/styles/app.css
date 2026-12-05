@@ -1621,6 +1621,36 @@ button {
     align-items: stretch;
   }
 }
+.held-reply {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px dashed var(--amber-500);
+  border-radius: var(--radius-sm);
+  background: var(--panel);
+}
+.held-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--amber-700);
+}
+.held-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.held-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+@media (max-width: 640px) {
+  .held-actions {
+    justify-content: flex-end;
+  }
+}
 .bubble-file {
   display: inline-flex;
   align-items: center;

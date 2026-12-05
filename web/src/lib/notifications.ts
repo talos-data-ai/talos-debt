@@ -66,6 +66,7 @@ export function notificationText(n: Notification, t: I18n['t'], formatDate?: I18
     case 'whatsapp_quality':
     case 'receipt_again':
     case 'file_sent':
+    case 'held_expired':
       return t(`note.${event}`, vars);
     default:
       return n.title;

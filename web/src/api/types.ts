@@ -306,7 +306,7 @@ export interface NotificationData {
     | 'billing_paid' | 'billing_failed' | 'trial_ending' | 'trial_ended' | 'renewal_soon' | 'subscription_cancelled' | 'subscription_ended'
     | 'invoice_ready' | 'credit_note_ready' | 'invoice_rejected' | 'invoice_details_needed'
     | 'whatsapp_connected' | 'whatsapp_problem' | 'template_refused' | 'whatsapp_name_declined' | 'whatsapp_quality'
-    | 'receipt_again' | 'file_sent';
+    | 'receipt_again' | 'file_sent' | 'held_expired';
   name?: string;
   /** The company's WhatsApp number (whatsapp_*). */
   phone?: string;
@@ -702,6 +702,8 @@ export interface Conversation {
   window_closes_at: string | null;
   within_working_hours: boolean;
   working_hours: { start: string; end: string; days: number[]; timezone: string };
+  /** The assistant's reply held outside working hours (1.11). */
+  held: { id: string; body: string; created_at: string; ai_generated: boolean } | null;
   blocked:
     | null | 'window_closed' | 'outside_working_hours' | 'debtor_not_contactable' | 'not_configured'
     | 'setup_not_finished' | 'account_not_active' | 'no_authorization' | 'payment_needed' | 'trial_ended'
