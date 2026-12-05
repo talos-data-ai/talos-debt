@@ -880,6 +880,33 @@ await step('sign up in Arabic: one plan only, the account and the terms, then se
   await page.getByRole('button', { name: t['billing.keep'] }).click();
   await page.getByRole('button', { name: t['billing.cancel.title'] }).waitFor();
   assert.equal((await api('/api/billing')).cancel_at_period_end, false);
+
+  // Plans (7.7): the active debtors the plan covers, and a new plan during the trial, at once.
+  const before = await api('/api/billing');
+  assert.equal(before.plan, 'najiz');
+  await page.getByRole('meter').waitFor();
+  await page.getByRole('button', { name: t['billing.changePlan'] }).click();
+  const chooser = page.getByRole('dialog');
+  await chooser.getByRole('radio', { name: t['plan.follow_up'] }).check();
+  await axe(page, 'billing ar change plan');
+  await chooser.getByRole('button', { name: t['plan.change.confirmNow'].replace('{plan}', t['plan.follow_up']) }).click();
+  await chooser.waitFor({ state: 'detached' });
+  assert.equal((await api('/api/billing')).plan, 'follow_up');
+  assert.deepEqual((await api('/api/billing')).charges, [], 'a change during the trial charges nothing');
+  // On Follow-up the legal file is read, not acted on; the API refuses the actions too.
+  await page.goto(`${APP}/legal`);
+  await page.getByText(t['plan.needed.legal']).waitFor();
+  await axe(page, 'legal ar follow-up plan');
+  const pack = await page.request.post(`${APP}/api/legal/${DEBT.rahim}/pack`, { headers: { 'x-talos': '1' } });
+  assert.equal(pack.status(), 402);
+  assert.equal((await pack.json()).error, 'plan_needed');
+  // Back to Najiz.
+  await page.goto(`${APP}/settings/billing`);
+  await page.getByRole('button', { name: t['billing.changePlan'] }).click();
+  await chooser.getByRole('radio', { name: t['plan.najiz'] }).check();
+  await chooser.getByRole('button', { name: t['plan.change.confirmNow'].replace('{plan}', t['plan.najiz']) }).click();
+  await chooser.waitFor({ state: 'detached' });
+  assert.equal((await api('/api/billing')).plan, 'najiz');
   await page.context().close();
 });
 

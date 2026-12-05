@@ -2706,7 +2706,89 @@ input[type='time'] {
   max-inline-size: 68ch;
 }
 .billing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
   margin-block-start: var(--space-4);
+}
+
+/* Plans (7.7): the active debtors the plan covers. Quiet: no motion, it is a fact to read. */
+.plan-usage {
+  margin-block-start: var(--space-5);
+  padding-block-start: var(--space-4);
+  border-block-start: 1px solid var(--line);
+}
+.plan-usage-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.plan-usage-track {
+  position: relative;
+  block-size: 6px;
+  margin-block: var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  overflow: hidden;
+}
+.plan-usage-fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-radius: inherit;
+  background: var(--ink-2);
+}
+.plan-usage.is-full .plan-usage-fill {
+  background: var(--amber-500);
+}
+.plan-usage-note {
+  margin: 0;
+  max-inline-size: 68ch;
+  color: var(--ink-3);
+  font-size: var(--text-sm);
+}
+.plan-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-block-start: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+}
+.plan-next p {
+  margin: 0;
+  flex: 1 1 28ch;
+}
+.billing-custom {
+  margin-block: var(--space-4) 0;
+  max-inline-size: 68ch;
+  color: var(--ink-2);
+}
+.plan-change-lead {
+  margin-block: 0 var(--space-4);
+}
+.plan-cards-compact {
+  margin-block: var(--space-4);
+}
+.plan-cards-compact .plan-card {
+  padding: var(--space-4);
+}
+.plan-card-price {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.plan-card-price strong {
+  color: var(--ink);
+  font-size: var(--text-lg);
+  font-variant-numeric: tabular-nums;
+}
+.plan-card-effect {
+  margin-block-start: auto;
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
 }
 
 /* Where the company is in its period: the one moment of motion on the page. */
@@ -3217,4 +3299,15 @@ input[type='time'] {
 }
 .wa-stuck {
   margin-block-end: var(--space-4);
+}
+
+/* Something on the page is part of a bigger plan (7.7). */
+.plan-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+.plan-notice svg {
+  flex: none;
+  margin-block-start: 3px;
 }

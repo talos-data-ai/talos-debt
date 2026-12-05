@@ -35,6 +35,7 @@ import {
   type NewDebt,
   type NewInstrument,
 } from '../intake/write.js';
+import { debtorLimitBody, debtorLimitFrom } from '../billing/plans.js';
 import { idParam, parseOr400 } from '../validation.js';
 
 const MAX_PHONES = 10;
@@ -65,6 +66,9 @@ async function respond(reply: FastifyReply, code: number, work: () => Promise<un
     if (err instanceof Refusal) return reply.code(err.status).send(err.body);
     const dup = duplicateMessage(err);
     if (dup) return reply.code(409).send({ error: 'duplicate', message: dup.message, errors: [dup] });
+    // A new active debtor above the plan's limit (7.7, refused by the database).
+    const limit = debtorLimitFrom(err);
+    if (limit) return reply.code(409).send(debtorLimitBody(limit));
     throw err;
   }
 }

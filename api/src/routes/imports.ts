@@ -21,6 +21,7 @@ import { buildTemplate } from '../import/template.js';
 import { capReport, checkImport, type ImportCheck, type ReportIssue } from '../import/validate.js';
 import { loadInstrumentTypes } from '../intake/records.js';
 import { duplicateMessage, insertDebtors, insertDebts, insertInstruments, insertPhones, newId } from '../intake/write.js';
+import { debtorLimitBody, debtorLimitFrom } from '../billing/plans.js';
 import { cleanFileName, detectFileType, insertDocumentRow, storeFile, XLSX_MIME } from '../storage/documents.js';
 import { idParam, parseOr400 } from '../validation.js';
 import { attachmentHeader, readUpload, type FileDeps } from './upload.js';
@@ -198,6 +199,9 @@ export function importRoutes(app: FastifyInstance, deps: FileDeps) {
           message: `${dup.message}. Nothing was saved; please upload the file again to get a new check report.`,
         });
       }
+      // The new debtors do not fit in the plan (7.7): nothing was saved.
+      const limit = debtorLimitFrom(err);
+      if (limit) return reply.code(409).send({ ...debtorLimitBody(limit), adding: limit.adding });
       throw err;
     }
   });

@@ -107,6 +107,7 @@ const KNOWN_ERRORS = [
   'invoice_details_missing',
   'whatsapp_not_connected', 'number_taken', 'nothing_to_retry',
   'window_closed', 'wording_not_allowed', 'held_not_waiting',
+  'custom_plan', 'cancelling',
 ] as const;
 
 /**
@@ -117,6 +118,11 @@ const KNOWN_ERRORS = [
 export function errorText(err: unknown, t: I18n['t']): string {
   if (err instanceof ApiError) {
     const code = err.status === 502 ? 'send_failed' : err.code;
+    // Plans (7.7): the refusal names the plan needed, or the plan's limit.
+    if (code === 'plan_needed' && typeof err.details.plan === 'string') {
+      return t('error.plan_needed', { plan: t(`plan.${err.details.plan}` as MessageKey) });
+    }
+    if (code === 'debtor_limit' && typeof err.details.limit === 'number') return t('error.debtor_limit', { limit: err.details.limit });
     if ((KNOWN_ERRORS as readonly string[]).includes(code)) return t(`error.${code}` as MessageKey);
     if (err.status >= 500) return t('common.failed');
     return err.message;

@@ -4,7 +4,8 @@ import { Link, useParams } from 'react-router-dom';
 import { useAddLegalStatus, useApproveFiling, useLegalCase, useMakePack, useMe, useSaveNajizDetails, useSource, useUploadLegalFile } from '../api/hooks';
 import { ApiError } from '../api/source';
 import type { DocumentInfo, LegalCaseDetail, LegalStatus, NajizField, NajizFileKind, NajizUploadKind } from '../api/types';
-import { useCanEdit } from '../components/actions';
+import { useCanEdit, usePlan } from '../components/actions';
+import { PlanNotice } from '../components/PlanNotice';
 import { ErrorState, Initials, Loading, Money } from '../components/bits';
 import { NajizFilingDialog } from '../components/NajizFiling';
 import { Dialog, Field, FormError, errorText, useToast } from '../components/ui';
@@ -35,9 +36,12 @@ export function LegalCasePage() {
   const { debtId = '' } = useParams();
   const { t, locale, formatDate } = useI18n();
   const detail = useLegalCase(debtId);
-  const canEdit = useCanEdit();
+  // Plans (7.7): acting on the legal file is the Legal plan, filing on Najiz the Najiz plan. Reading stays open.
+  const plan = usePlan();
+  const canEdit = useCanEdit() && plan.legal;
+  const canFile = canEdit && plan.najiz;
   const me = useMe();
-  const canCompany = me.data?.user.role === 'owner' || me.data?.user.role === 'admin';
+  const canCompany = (me.data?.user.role === 'owner' || me.data?.user.role === 'admin') && plan.legal;
   const [dialog, setDialog] = useState<'company' | 'name' | 'note' | 'status' | 'file' | null>(null);
 
   if (detail.isError) {
@@ -78,6 +82,7 @@ export function LegalCasePage() {
         </div>
       </header>
 
+      {!plan.legal && <PlanNotice needed="legal" />}
       <Readiness c={c} />
 
       <div className="case-grid">
@@ -162,7 +167,7 @@ export function LegalCasePage() {
                 <div><dt>{t('case.contactEmail')}</dt><dd><bdi dir="ltr">{c.approval.contact_email}</bdi></dd></div>
                 <div><dt>{t('case.contactPhone')}</dt><dd><bdi dir="ltr" className="code">{c.approval.contact_phone}</bdi></dd></div>
               </dl>
-              {canEdit && row.stage === 'approved' && (
+              {canFile && row.stage === 'approved' && (
                 <button type="button" className="btn btn-primary btn-block" onClick={() => setDialog('file')}>
                   <Landmark size={17} aria-hidden="true" />
                   {t('legal.fileOne')}
@@ -174,6 +179,7 @@ export function LegalCasePage() {
                   {t('case.addStatus')}
                 </button>
               )}
+              {plan.legal && !plan.najiz && row.stage === 'approved' && <PlanNotice needed="najiz" />}
               {row.stage === 'filing' && <p className="muted">{t('case.filingNow')}</p>}
             </section>
           )}

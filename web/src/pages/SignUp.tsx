@@ -60,7 +60,7 @@ export function SignUpPage() {
 
 // ------------------------------------------------------------- step 1: plan
 
-function PeriodPick({ value, onChange }: { value: BillingPeriod; onChange: (p: BillingPeriod) => void }) {
+export function PeriodPick({ value, onChange }: { value: BillingPeriod; onChange: (p: BillingPeriod) => void }) {
   const { t } = useI18n();
   // The dark thumb slides under the chosen label.
   return (
