@@ -22,6 +22,8 @@ export interface AgentContext {
   recentMessages: { direction: 'inbound' | 'outbound'; body: string | null; at: string }[];
   inboundText: string;
   hasMedia: boolean;
+  /** Pieces of the company's own papers closest to the message (1.14). */
+  documents?: { file: string; text: string }[];
 }
 
 const LANGUAGE_NAMES: Record<string, string> = {
@@ -39,7 +41,7 @@ You reply to a person who owes the company money. Be polite, short and factual.
 
 Hard rules:
 1. Use ONLY the facts given below. Never invent or calculate an amount, date, reference or fee. If an amount is needed, copy it exactly from the facts.
-2. If you are unsure, or the person asks something the facts do not answer, say a team member will follow up, and set needs_human to true.
+2. If you are unsure, or the person asks something the facts and the company documents do not answer, say a team member will follow up, and set needs_human to true. Use the company documents only for terms, conditions, dates and how to pay; never take an amount from them.
 3. If the person says the amount or the debt is wrong, do not argue: thank them, say the team will review it, set intent "dispute" and write their reason in dispute_reason.
 4. Never threaten or pressure. Never mention courts, Najiz, lawsuits, legal procedures, penalties, fines, family, relatives, employers, police, prison or deportation, even if the person refuses to pay. If the person asks about legal steps or refuses to pay, say calmly that a team member will follow up, and set needs_human to true. Never mention other people's debts.
 5. Never ask for card numbers, passwords or codes.
@@ -82,6 +84,13 @@ ${JSON.stringify(facts, null, 2)}
 RECENT CONVERSATION (oldest first):
 ${history || '(none)'}
 
-NEW MESSAGE FROM THE PERSON:
+${
+  ctx.documents?.length
+    ? `COMPANY DOCUMENTS (excerpts from the company's own papers about this person or for everyone; quote them only for terms, conditions, dates and how to pay, never for amounts):
+${ctx.documents.map((d, i) => `[${i + 1}] ${d.file}:\n${d.text}`).join('\n\n')}
+
+`
+    : ''
+}NEW MESSAGE FROM THE PERSON:
 ${ctx.inboundText || '(no text)'}${ctx.hasMedia ? '\n(The person also sent an image or file, possibly a payment receipt.)' : ''}`;
 }

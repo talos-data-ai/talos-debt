@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { hasDocuments, searchDocuments, type FoundPiece } from '../ai/documents.js';
 import type { LlmClient, LlmResponse } from '../ai/llm.js';
 import type { Config } from '../config.js';
 import { withTenant, type TenantContext } from '../db.js';
@@ -59,12 +60,12 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 async function resolveSender(deps: InboundDeps, from: string, toPhoneNumberId?: string) {
   const devReply = deps.config.NODE_ENV !== 'production' && from === deps.config.WHATSAPP_DEV_REDIRECT_TO;
   const ownerOfNumber = toPhoneNumberId
-    ? (
+    ? ((
         await deps.workerPool.query<{ client_id: string }>(
           `SELECT client_id FROM app.sender_numbers WHERE phone_number_id = $1 AND client_id IS NOT NULL`,
           [toPhoneNumberId],
         )
-      ).rows[0]?.client_id ?? null
+      ).rows[0]?.client_id ?? null)
     : null;
   const { rows } = await deps.workerPool.query<{ client_id: string; debtor_id: string; phone_id: string }>(
     devReply
@@ -165,7 +166,8 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
       )
     ).rows;
     const rules = await loadRules(db);
-    return { messageId, info, debts, lastOutboundDebt, recent, rules };
+    const hasDocs = await hasDocuments(db, who.debtor_id);
+    return { messageId, info, debts, lastOutboundDebt, recent, rules, hasDocs };
   });
   if (!loaded) return { status: 'duplicate' };
   const { messageId, info, debts, rules } = loaded;
@@ -204,6 +206,7 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   } else if (debts.length === 0) {
     problem = 'no_open_debts';
   } else {
+    const documents = loaded.hasDocs ? await findDocuments(deps, ctx, who.debtor_id, messageId, msg.text) : undefined;
     const agentCtx: AgentContext = {
       clientName: info.client_name,
       debtorName: info.debtor_name,
@@ -214,6 +217,7 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
       recentMessages: loaded.recent,
       inboundText: msg.text,
       hasMedia: msg.hasMedia,
+      documents: documents?.map((d) => ({ file: d.file, text: d.text })),
     };
     try {
       llmResult = await deps.llm.generateJson({ system: buildSystemPrompt(agentCtx), user: buildUserPrompt(agentCtx) });
@@ -252,8 +256,7 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   if (intent && ['payment_claimed', 'dispute', 'wrong_person', 'opt_out'].includes(intent)) needsHuman = true;
   if (msg.hasMedia) needsHuman = true;
 
-  const senderReady =
-    Boolean(deps.sender) && (deps.config.NODE_ENV === 'production' || Boolean(deps.config.WHATSAPP_DEV_REDIRECT_TO));
+  const senderReady = Boolean(deps.sender) && (deps.config.NODE_ENV === 'production' || Boolean(deps.config.WHATSAPP_DEV_REDIRECT_TO));
   const inHours = deps.config.AGENT_REPLY_OUTSIDE_HOURS || withinWorkingHours(now, rules);
   const canSendNow = !staffHandling && senderReady && inHours;
   // Outside working hours the reply waits for the next working time (1.11).
@@ -289,10 +292,8 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
         // A promised amount above what is owed is ignored (treated as "the full amount").
         const amount =
           decision.promise_amount &&
-          (await db.query<{ ok: boolean }>(`SELECT $1::numeric <= $2::numeric AS ok`, [
-            decision.promise_amount,
-            debt.amount_outstanding,
-          ])).rows[0]?.ok
+          (await db.query<{ ok: boolean }>(`SELECT $1::numeric <= $2::numeric AS ok`, [decision.promise_amount, debt.amount_outstanding]))
+            .rows[0]?.ok
             ? decision.promise_amount
             : null;
         // A new promise replaces any older one still open for this debt.
@@ -302,10 +303,7 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
            VALUES (app.current_client_id(), $1, $2, $3, $4)`,
           [debt.id, amount, decision.promise_date, messageId],
         );
-        await db.query(
-          `UPDATE app.debts SET status = 'promised' WHERE id = $1 AND status IN ('open', 'in_follow_up')`,
-          [debt.id],
-        );
+        await db.query(`UPDATE app.debts SET status = 'promised' WHERE id = $1 AND status IN ('open', 'in_follow_up')`, [debt.id]);
         // Check the promise at 10:00 (client time) on the day after the grace period.
         await db.query(
           `INSERT INTO app.follow_up_tasks (client_id, debt_id, task_type, due_at)
@@ -351,34 +349,35 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
       // A file is a "receipt" for staff only when it became a payment to approve;
       // the same receipt again, or any other picture, is shown as such (1.13).
       const fileEvent = receiptOutcome?.paymentId ? 'receipt' : receiptOutcome?.duplicate ? 'receipt_again' : 'file_sent';
-      const title = staffHandling && !msg.media
-        ? `${info.debtor_name} wrote: your team is answering this conversation`
-        : !canSendNow && !staffHandling
-        ? `Reply waiting: ${info.debtor_name} wrote outside working hours`
-        : receiptOutcome?.paymentId
-          ? `${info.debtor_name} sent a receipt for SAR ${receiptOutcome.amount}: check and approve it`
-          : receiptOutcome?.duplicate
-            ? `${info.debtor_name} sent a receipt that was already sent`
-            : msg.media
-              ? `${info.debtor_name} sent a picture or file: check it`
-              : intent === 'payment_claimed' || msg.hasMedia
-                ? `${info.debtor_name} says they paid: check the receipt`
-                : intent === 'dispute'
-                  ? `${info.debtor_name} disputes the amount`
-                  : `${info.debtor_name} needs a reply from the team`;
+      const title =
+        staffHandling && !msg.media
+          ? `${info.debtor_name} wrote: your team is answering this conversation`
+          : !canSendNow && !staffHandling
+            ? `Reply waiting: ${info.debtor_name} wrote outside working hours`
+            : receiptOutcome?.paymentId
+              ? `${info.debtor_name} sent a receipt for SAR ${receiptOutcome.amount}: check and approve it`
+              : receiptOutcome?.duplicate
+                ? `${info.debtor_name} sent a receipt that was already sent`
+                : msg.media
+                  ? `${info.debtor_name} sent a picture or file: check it`
+                  : intent === 'payment_claimed' || msg.hasMedia
+                    ? `${info.debtor_name} says they paid: check the receipt`
+                    : intent === 'dispute'
+                      ? `${info.debtor_name} disputes the amount`
+                      : `${info.debtor_name} needs a reply from the team`;
       const event = staffHandling
         ? msg.media
           ? fileEvent
           : 'needs_reply'
         : !canSendNow
-        ? 'reply_held'
-        : msg.media
-          ? fileEvent
-          : kind === 'payment_to_review'
-            ? 'receipt'
-            : kind === 'dispute'
-              ? 'dispute'
-              : 'needs_reply';
+          ? 'reply_held'
+          : msg.media
+            ? fileEvent
+            : kind === 'payment_to_review'
+              ? 'receipt'
+              : kind === 'dispute'
+                ? 'dispute'
+                : 'needs_reply';
       const receiptRef = receiptOutcome?.debtId ? debts.find((d) => d.id === receiptOutcome.debtId)?.ref_code : undefined;
       await db.query(
         `INSERT INTO app.notifications (client_id, kind, title, target_table, target_id, data)
@@ -437,10 +436,7 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
           acted.replyMessageId,
           result.providerMessageId,
         ])
-      : db.query(`UPDATE app.messages SET status = 'failed', error_code = $2 WHERE id = $1`, [
-          acted.replyMessageId,
-          result.errorCode,
-        ]),
+      : db.query(`UPDATE app.messages SET status = 'failed', error_code = $2 WHERE id = $1`, [acted.replyMessageId, result.errorCode]),
   );
 
   return {
@@ -450,6 +446,42 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
     needsHuman,
     replyMessageId: acted.replyMessageId,
   };
+}
+
+/**
+ * The pieces of the company's own papers closest to what the person wrote
+ * (1.14): their own papers and the company-wide ones only. The search is an
+ * AI call, so it is logged (embed_query). Any problem means no documents, never
+ * a failed reply.
+ */
+async function findDocuments(
+  deps: InboundDeps,
+  ctx: TenantContext,
+  debtorId: string,
+  messageId: string,
+  text: string,
+): Promise<FoundPiece[] | undefined> {
+  if (!deps.llm?.embed || text.trim().length < 8) return undefined;
+  try {
+    const q = await deps.llm.embed([text.slice(0, 2000)], 'query');
+    return await withTenant(deps.pool, ctx, async (db) => {
+      const found = await searchDocuments(db, debtorId, q.vectors[0]!);
+      await db.query(
+        `INSERT INTO ai.agent_runs (client_id, debtor_id, message_id, purpose, model, input_tokens, output)
+         VALUES (app.current_client_id(), $1, $2, 'embed_query', $3, $4, $5)`,
+        [
+          debtorId,
+          messageId,
+          q.model,
+          q.inputTokens,
+          JSON.stringify({ found: found.length, scores: found.map((f) => Math.round(f.score * 100) / 100) }),
+        ],
+      );
+      return found;
+    });
+  } catch {
+    return undefined;
+  }
 }
 
 /**

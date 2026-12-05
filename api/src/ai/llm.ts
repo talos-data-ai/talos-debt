@@ -23,8 +23,20 @@ export interface LlmResponse {
   costUsd: string | null; // text, like money elsewhere; "0" on the free tier
 }
 
+/** Embeddings for searching the client's documents (1.14): one vector per text, EMBED_DIMENSIONS long. */
+export interface EmbedResponse {
+  vectors: number[][];
+  model: string;
+  inputTokens: number | null;
+}
+
+/** ai.document_chunks.embedding is vector(1536) (0001). */
+export const EMBED_DIMENSIONS = 1536;
+
 export interface LlmClient {
   generateJson(req: LlmRequest): Promise<LlmResponse>;
+  /** 'document' for pieces of a paper, 'query' for what a person wrote. Optional: without it, documents are not used. */
+  embed?(texts: string[], kind: 'document' | 'query'): Promise<EmbedResponse>;
 }
 
 export class LlmError extends Error {}
@@ -35,7 +47,39 @@ export class GeminiClient implements LlmClient {
     private readonly model: string,
     private readonly freeTier: boolean,
     private readonly fetchImpl: typeof fetch = fetch,
+    private readonly embedModel = 'gemini-embedding-001',
   ) {}
+
+  async embed(texts: string[], kind: 'document' | 'query'): Promise<EmbedResponse> {
+    if (texts.length === 0) return { vectors: [], model: this.embedModel, inputTokens: 0 };
+    if (texts.length > 100) throw new LlmError('At most 100 texts per embedding request');
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.embedModel)}:batchEmbedContents`;
+    let res: Response;
+    try {
+      res = await this.fetchImpl(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': this.apiKey },
+        body: JSON.stringify({
+          requests: texts.map((text) => ({
+            model: `models/${this.embedModel}`,
+            content: { parts: [{ text }] },
+            taskType: kind === 'document' ? 'RETRIEVAL_DOCUMENT' : 'RETRIEVAL_QUERY',
+            outputDimensionality: EMBED_DIMENSIONS,
+          })),
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+    } catch (err) {
+      throw new LlmError(`Embedding request failed: ${String(err)}`);
+    }
+    const json = (await res.json().catch(() => ({}))) as { embeddings?: { values?: number[] }[]; error?: { message?: string } };
+    if (!res.ok) throw new LlmError(`Embedding error ${res.status}: ${json.error?.message ?? 'unknown'}`);
+    const vectors = (json.embeddings ?? []).map((e) => e.values ?? []);
+    if (vectors.length !== texts.length || vectors.some((v) => v.length !== EMBED_DIMENSIONS || v.some((x) => !Number.isFinite(x)))) {
+      throw new LlmError('Embedding answer has the wrong shape');
+    }
+    return { vectors, model: this.embedModel, inputTokens: null };
+  }
 
   async generateJson(req: LlmRequest): Promise<LlmResponse> {
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.model)}:generateContent`;
@@ -82,8 +126,14 @@ export class GeminiClient implements LlmClient {
 }
 
 /** The configured AI model, or undefined when AI_PROVIDER is none. The API and the scheduler use the same. */
-export function createLlm(config: { AI_PROVIDER: string; AI_API_KEY?: string; AI_MODEL: string; AI_FREE_TIER: boolean }): LlmClient | undefined {
+export function createLlm(config: {
+  AI_PROVIDER: string;
+  AI_API_KEY?: string;
+  AI_MODEL: string;
+  AI_EMBED_MODEL: string;
+  AI_FREE_TIER: boolean;
+}): LlmClient | undefined {
   return config.AI_PROVIDER === 'gemini' && config.AI_API_KEY
-    ? new GeminiClient(config.AI_API_KEY, config.AI_MODEL, config.AI_FREE_TIER)
+    ? new GeminiClient(config.AI_API_KEY, config.AI_MODEL, config.AI_FREE_TIER, fetch, config.AI_EMBED_MODEL)
     : undefined;
 }

@@ -1,3 +1,4 @@
+import { indexDocuments, type IndexRound } from '../ai/documents.js';
 import type { LlmClient } from '../ai/llm.js';
 import type { FileStorage } from '../storage/storage.js';
 import { retryWebhookEvents, type RetryRound } from './webhooks.js';
@@ -34,6 +35,8 @@ export interface TickResult {
   held?: HeldRound;
   /** Webhook events that failed or were never processed, tried again (1.12). */
   webhooks?: RetryRound;
+  /** Client documents read for the assistant's answers (1.14). */
+  documents?: IndexRound;
   planned?: PlanResult;
   ran: { id: string; type: string; outcome: TaskOutcome }[];
   summaries: number;
@@ -49,7 +52,8 @@ export interface TickResult {
  *   4. sends the daily summaries that are due,
  *   5. charges the subscriptions that are due and sends the billing notices,
  *   6. sends the replies held outside working hours, for companies now in working hours,
- *   7. tries again the webhook events that failed or were never processed.
+ *   7. tries again the webhook events that failed or were never processed,
+ *   8. reads a few new client documents for the assistant's answers.
  *
  * Several workers can run at once: claiming uses SKIP LOCKED, planning takes
  * an advisory lock, and the database allows only one open reminder per debt.
@@ -100,10 +104,7 @@ export class Scheduler {
     const invoices = this.deps.billing ? await runInvoices({ ...this.deps.billing, now }) : undefined;
     if (invoices && (invoices.issued || invoices.sent)) this.deps.log?.info({ invoices }, 'scheduler: invoices');
     if (ran.length || summaries || recovered.requeued || recovered.closed || planned?.reminders || planned?.legal) {
-      this.deps.log?.info(
-        { recovered, planned, ran: ran.length, summaries },
-        `scheduler: ran ${ran.length} task(s)`,
-      );
+      this.deps.log?.info({ recovered, planned, ran: ran.length, summaries }, `scheduler: ran ${ran.length} task(s)`);
     }
     const d = this.deps;
     const webhooks = await retryWebhookEvents({
@@ -114,7 +115,9 @@ export class Scheduler {
       log: d.log,
     });
     if (webhooks.tried) this.deps.log?.info({ webhooks }, 'scheduler: webhook events tried again');
-    return { recovered, planned, ran, summaries, billing, invoices, held, webhooks };
+    const documents = await indexDocuments({ pool: d.pool, workerPool: d.workerPool, llm: d.llm, storage: d.storage, now, log: d.log });
+    if (documents.indexed || documents.failed) this.deps.log?.info({ documents }, 'scheduler: documents read');
+    return { recovered, planned, ran, summaries, billing, invoices, held, webhooks, documents };
   }
 
   /** Run ticks until stop() is called. Errors are logged and the next tick tries again. */
