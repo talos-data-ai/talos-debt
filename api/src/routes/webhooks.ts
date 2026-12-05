@@ -12,7 +12,7 @@ import { applyAccountChange } from '../whatsapp/connect.js';
  * id so Meta's retries are ignored, then processed.
  */
 
-interface MetaMessage {
+export interface MetaMessage {
   id: string;
   from: string;
   timestamp?: string;
@@ -24,7 +24,7 @@ interface MetaMessage {
   interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
 }
 
-interface MetaStatus {
+export interface MetaStatus {
   id: string;
   status: 'sent' | 'delivered' | 'read' | 'failed';
   timestamp?: string;
@@ -48,7 +48,7 @@ interface MetaPayload {
 }
 
 /** Changes about a company's WhatsApp account itself, not messages (0013). */
-const ACCOUNT_FIELDS = new Set(['message_template_status_update', 'phone_number_name_update', 'phone_number_quality_update', 'account_update']);
+export const ACCOUNT_FIELDS = new Set(['message_template_status_update', 'phone_number_name_update', 'phone_number_quality_update', 'account_update']);
 
 export function verifySignature(rawBody: Buffer, header: string | undefined, appSecret: string): boolean {
   if (!header?.startsWith('sha256=')) return false;
@@ -117,11 +117,7 @@ export function webhookRoutes(app: FastifyInstance, deps: InboundDeps, opts: Web
       return reply.code(400).send({ error: 'bad_json' });
     }
 
-    type Stored =
-      | { id: string; kind: 'message'; item: MetaMessage; to?: string }
-      | { id: string; kind: 'status'; item: MetaStatus }
-      | { id: string; kind: 'account'; waba: string; field: string; value: Record<string, unknown> };
-    const stored: Stored[] = [];
+    const stored: StoredEvent[] = [];
     const store = async (eventId: string, payload: unknown) => {
       const { rows } = await workerPool.query<{ id: string }>(
         `INSERT INTO app.webhook_events (provider, event_id, payload) VALUES ('whatsapp', $1, $2)
@@ -155,18 +151,10 @@ export function webhookRoutes(app: FastifyInstance, deps: InboundDeps, opts: Web
     const work = async () => {
       for (const ev of stored) {
         try {
-          let note: string | null = null;
-          if (ev.kind === 'message') {
-            const result = await handleInbound(deps, toInbound(ev.item, ev.to));
-            note = result.status === 'unknown_sender' ? 'unknown_sender' : null;
-          } else if (ev.kind === 'status') {
-            await applyStatus(deps, ev.item);
-          } else {
-            const known = await applyAccountChange(deps, ev.waba, ev.field, ev.value);
-            note = known ? null : 'unknown_account';
-          }
+          const note = await processWhatsAppEvent(deps, ev);
           await workerPool.query(`UPDATE app.webhook_events SET processed_at = now(), error = $2 WHERE id = $1`, [ev.id, note]);
         } catch (err) {
+          // Left unprocessed: the scheduler tries it again later (1.12).
           req.log.error({ err, eventId: ev.id }, 'webhook processing failed');
           await workerPool
             .query(`UPDATE app.webhook_events SET error = $2 WHERE id = $1`, [ev.id, String(err).slice(0, 500)])
@@ -182,6 +170,42 @@ export function webhookRoutes(app: FastifyInstance, deps: InboundDeps, opts: Web
     }
     return { received: stored.length };
   });
+}
+
+/** One stored WhatsApp event, as the webhook keeps it (and the retry job reads it back). */
+export type StoredEvent =
+  | { id: string; kind: 'message'; item: MetaMessage; to?: string }
+  | { id: string; kind: 'status'; item: MetaStatus }
+  | { id: string; kind: 'account'; waba: string; field: string; value: Record<string, unknown> };
+
+/**
+ * Process one stored event. Safe to run again for the same event (rule 7):
+ * a message already answered is not answered twice, and statuses and account
+ * changes only move forward. Returns a note for the event row, or null.
+ */
+export async function processWhatsAppEvent(deps: InboundDeps, ev: StoredEvent): Promise<string | null> {
+  if (ev.kind === 'message') {
+    const result = await handleInbound(deps, toInbound(ev.item, ev.to));
+    return result.status === 'unknown_sender' ? 'unknown_sender' : null;
+  }
+  if (ev.kind === 'status') {
+    await applyStatus(deps, ev.item);
+    return null;
+  }
+  const known = await applyAccountChange(deps, ev.waba, ev.field, ev.value);
+  return known ? null : 'unknown_account';
+}
+
+/** Read a stored event back from its row (the retry job, 1.12). Undefined if it is not one of ours. */
+export function storedEventFromRow(row: { id: string; event_id: string; payload: Record<string, unknown> }): StoredEvent | undefined {
+  if (row.event_id.startsWith('msg:')) {
+    const { to_phone_number_id: to, ...item } = row.payload as unknown as MetaMessage & { to_phone_number_id?: string };
+    return { id: row.id, kind: 'message', item, to };
+  }
+  if (row.event_id.startsWith('status:')) return { id: row.id, kind: 'status', item: row.payload as unknown as MetaStatus };
+  const p = row.payload as { waba_id?: string; field?: string; value?: Record<string, unknown> };
+  if (p.waba_id && p.field && ACCOUNT_FIELDS.has(p.field)) return { id: row.id, kind: 'account', waba: p.waba_id, field: p.field, value: p.value ?? {} };
+  return undefined;
 }
 
 /** Delivery updates from Meta. Status only moves forward (sent, delivered, read), or to failed. */
