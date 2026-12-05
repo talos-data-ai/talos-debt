@@ -50,6 +50,8 @@ export interface DataSource {
   uploadOnboardingFile(kind: OnboardingFileKind, file: File): Promise<Onboarding>;
   /** The authorization letter (Arabic and English, Word) for the owner to fill in, sign and stamp. */
   authorizationTemplateUrl(): string;
+  /** The same letter with the company's details filled in (7.5c): owners and admins only. */
+  authorizationLetterUrl(): string;
   totals(): Promise<Totals>;
   summary(): Promise<Summary>;
   debts(q: DebtQuery): Promise<DebtPage>;

@@ -138,7 +138,7 @@ export function buildApp(config: Config, pool: pg.Pool, deps: AppDeps = {}): Fas
     enforceabilityRoutes(api, { pool, config });
     legalRoutes(api, { pool, storage, pdf });
     najizRoutes(api, pool);
-    onboardingRoutes(api, { pool, storage });
+    onboardingRoutes(api, { pool, storage, config, now });
     billingRoutes(api, billing);
     invoiceRoutes(api, { ...billing, pdf });
     whatsappRoutes(api, { pool, config, meta: metaConnect, now, mailer });

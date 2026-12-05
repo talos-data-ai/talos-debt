@@ -681,6 +681,8 @@ export const demoSource: DataSource = {
     return pause(setupNow());
   },
   authorizationTemplateUrl: () => authLetter,
+  // The sample data cannot fill in the letter: it offers the blank one.
+  authorizationLetterUrl: () => authLetter,
 
   me: () =>
     pause(

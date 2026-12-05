@@ -789,6 +789,12 @@ await step('sign up in Arabic: one plan only, the account and the terms, then se
   await page.getByRole('button', { name: new RegExp(t['welcome.step.authorization']) }).click();
   const letter = page.getByRole('link', { name: t['welcome.authDownload'] });
   assert.equal(await letter.getAttribute('download'), 'authorization-letter.docx');
+  // The owner's letter comes from the API with the company's details in it (7.5c).
+  assert.equal(await letter.getAttribute('href'), '/api/onboarding/authorization-letter');
+  const filled = await page.request.get(`${APP}/api/onboarding/authorization-letter`);
+  assert.equal(filled.status(), 200);
+  assert.match(filled.headers()['content-type'], /wordprocessingml/);
+  assert.equal((await filled.body()).subarray(0, 2).toString(), 'PK', 'the letter is a Word file');
   await page.getByLabel(t['welcome.file.authorization']).setInputFiles(join(FILES, 'note.pdf'));
   await page.getByRole('button', { name: t['welcome.next'] }).click();
   const after = (await api('/api/onboarding')).onboarding;
