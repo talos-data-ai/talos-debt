@@ -6,7 +6,8 @@
 import { useState, type FormEvent } from 'react';
 import { useMe, usePauseDebt, useRecordPayment, useRejectPayment, useResolveDispute, useSendReminder } from '../api/hooks';
 import { ApiError, type PaymentInput } from '../api/source';
-import type { DebtRow, DebtStatus, DisputeToReview, PaymentToReview } from '../api/types';
+import type { DebtRow, DebtStatus, DisputeToReview, PaymentToReview, PlanKey } from '../api/types';
+import { planIncludes } from '../lib/plans';
 import { useI18n } from '../i18n';
 import { groupDigits, toHalalas } from '../lib/money';
 import { Dialog, Field, FormError, errorText, useToast } from './ui';
@@ -15,6 +16,14 @@ import { Dialog, Field, FormError, errorText, useToast } from './ui';
 export function useCanEdit() {
   const me = useMe();
   return !!me.data && me.data.user.role !== 'viewer';
+}
+
+/** What the company's plan includes (7.7): the legal file, and filing on Najiz. */
+export function usePlan() {
+  const me = useMe();
+  const plan = (me.data?.client?.plan ?? null) as PlanKey | null;
+  // Until the company is known, nothing is hidden: the API refuses what the plan does not include.
+  return { plan, legal: !me.data || planIncludes(plan, 'legal'), najiz: !me.data || planIncludes(plan, 'najiz') };
 }
 
 const DONE: DebtStatus[] = ['paid', 'closed', 'written_off'];

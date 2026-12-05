@@ -22,7 +22,9 @@ export interface Pricing {
 /** Value added tax in Saudi Arabia, in percent. */
 export const VAT_PERCENT = 15n;
 
-const AMOUNT = /^\d{1,7}(\.\d{2})?$/;
+/** A price as text in riyals, for example "499" or "499.50". */
+export const AMOUNT_TEXT = /^\d{1,7}(\.\d{2})?$/;
+const AMOUNT = AMOUNT_TEXT;
 
 export function parsePricing(json: string): Pricing {
   const x = JSON.parse(json) as { vat?: unknown; tiers?: unknown };
@@ -69,8 +71,24 @@ export interface Price {
 
 /** The price of one period of a plan, with the tax worked out in halalas. */
 export function priceFor(pricing: Pricing, plan: Plan, period: Period): Price {
-  const listed = toHalalas(pricing.tiers[PLANS.indexOf(plan)]![period]);
-  if (pricing.vat === 'excluded') {
+  return priceOfListed(pricing.vat, toHalalas(pricing.tiers[PLANS.indexOf(plan)]![period]));
+}
+
+/** A company's own price (7.7), when Talos gave it one, listed the same way as the prices file. */
+export interface CustomPrice {
+  custom_monthly: string | null;
+  custom_yearly: string | null;
+}
+
+/** What one period costs this company: its own price if it has one, otherwise the plan's. */
+export function clientPrice(pricing: Pricing, c: CustomPrice, plan: Plan, period: Period): Price {
+  const own = period === 'monthly' ? c.custom_monthly : c.custom_yearly;
+  return own ? priceOfListed(pricing.vat, toHalalas(own)) : priceFor(pricing, plan, period);
+}
+
+/** A listed price (halalas), with the tax worked out as the prices file says. */
+export function priceOfListed(vatRule: Pricing['vat'], listed: bigint): Price {
+  if (vatRule === 'excluded') {
     const vat = vatOn(listed);
     return { amount: fromHalalas(listed + vat), vat: fromHalalas(vat), net: fromHalalas(listed) };
   }
