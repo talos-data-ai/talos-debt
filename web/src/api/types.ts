@@ -690,3 +690,20 @@ export interface WhatsAppSignup {
   phone_number_id: string;
   coexistence: boolean;
 }
+
+/** Who answers a debtor on WhatsApp, and whether staff can reply by hand now (1.15). */
+export interface Conversation {
+  /** The assistant answers (false: staff took over). */
+  assistant: boolean;
+  taken_over_at: string | null;
+  taken_over_by: string | null;
+  phone_id: string | null;
+  /** Until when a reply by hand is allowed (24 hours after the person's last message). */
+  window_closes_at: string | null;
+  within_working_hours: boolean;
+  working_hours: { start: string; end: string; days: number[]; timezone: string };
+  blocked:
+    | null | 'window_closed' | 'outside_working_hours' | 'debtor_not_contactable' | 'not_configured'
+    | 'setup_not_finished' | 'account_not_active' | 'no_authorization' | 'payment_needed' | 'trial_ended'
+    | 'subscription_ended' | 'whatsapp_not_connected';
+}

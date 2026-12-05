@@ -11,7 +11,7 @@ import type {
   LegalCaseDetail, LegalEvent, LegalRow, LegalStage, NajizCaseStep, NajizField, NajizRun,
   Approvals, DebtorDetail, DebtRow, DebtStatus, Debtor, DocumentInfo, FollowUpRules, ImportReport, Language, Notification, Phone, Summary,
   Task, Template, TimelineEvent, User, WaitingReminder, Onboarding, OnboardingStep, FileLite,
-  Billing, BillingCharge, MeBilling, InvoiceDetails, InvoiceItem, Invoices, WhatsAppConnection, WhatsAppStop,
+  Billing, BillingCharge, MeBilling, InvoiceDetails, InvoiceItem, Invoices, WhatsAppConnection, WhatsAppStop, Conversation,
 } from './types';
 
 const CLIENT = '11111111-1111-4111-8111-111111111111';
@@ -306,6 +306,23 @@ function setupNow(): Onboarding {
   return d;
 }
 const fileLite = (file: File): FileLite => ({ name: file.name, size_bytes: String(file.size), uploaded_at: new Date().toISOString() });
+
+/** Staff who took a conversation over (1.15). In the prototype it is always working hours. */
+const takenOver = new Map<string, { at: string; by: string }>();
+function conversationOf(debtorId: string): Conversation {
+  const last = (timeline.get(debtorId) ?? []).find((e) => e.kind === 'message' && e.data.direction === 'inbound');
+  const closes = last ? new Date(new Date(last.at).getTime() + 24 * 3_600_000) : null;
+  const open = Boolean(closes && closes.getTime() > Date.now());
+  const t = takenOver.get(debtorId);
+  return {
+    assistant: !t, taken_over_at: t?.at ?? null, taken_over_by: t?.by ?? null,
+    phone_id: open ? (phones.get(debtorId)?.[0]?.id ?? null) : null,
+    window_closes_at: open ? closes!.toISOString() : null,
+    within_working_hours: true,
+    working_hours: { start: '09:00', end: '20:00', days: [0, 1, 2, 3, 4], timezone: 'Asia/Riyadh' },
+    blocked: open ? null : 'window_closed',
+  };
+}
 
 const pause = <T>(v: T): Promise<T> => new Promise((r) => setTimeout(() => r(structuredClone(v)), 120));
 const done = () => pause(undefined);
@@ -851,6 +868,21 @@ export const demoSource: DataSource = {
   pauseDebt: async (debtId) => {
     findDebt(debtId).status = 'paused';
     return done();
+  },
+  conversation: async (debtorId) => pause(conversationOf(debtorId)),
+  replyToDebtor: async (debtorId, text) => {
+    const c = conversationOf(debtorId);
+    if (c.blocked) throw new ApiError(409, c.blocked, c.blocked);
+    const debtId = debts.find((d) => d.debtor_id === debtorId)?.debt_id ?? null;
+    timeline.get(debtorId)?.unshift({ kind: 'message', id: `staff-${Date.now()}`, debt_id: debtId, at: new Date().toISOString(),
+      data: { direction: 'outbound', channel: 'whatsapp', body: text, status: 'sent', ai_generated: false } });
+    if (!takenOver.has(debtorId)) takenOver.set(debtorId, { at: new Date().toISOString(), by: users[0]!.full_name });
+    return done();
+  },
+  setAssistant: async (debtorId, on) => {
+    if (on) takenOver.delete(debtorId);
+    else if (!takenOver.has(debtorId)) takenOver.set(debtorId, { at: new Date().toISOString(), by: users[0]!.full_name });
+    return pause(conversationOf(debtorId));
   },
   resumeDebt: async (debtId) => {
     const d = findDebt(debtId);

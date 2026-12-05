@@ -120,8 +120,9 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
     if (!messageId) return undefined; // Meta sent the same message twice
 
     const info = (
-      await db.query<{ debtor_name: string; preferred_language: string; client_name: string }>(
-        `SELECT dr.full_name AS debtor_name, dr.preferred_language, coalesce(c.trade_name, c.legal_name) AS client_name
+      await db.query<{ debtor_name: string; preferred_language: string; client_name: string; staff_handling: boolean }>(
+        `SELECT dr.full_name AS debtor_name, dr.preferred_language, coalesce(c.trade_name, c.legal_name) AS client_name,
+                dr.agent_paused_at IS NOT NULL AS staff_handling
            FROM app.debtors dr JOIN app.clients c ON c.id = dr.client_id WHERE dr.id = $1`,
         [who.debtor_id],
       )
@@ -179,7 +180,11 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   let decision: Decision | undefined;
   let llmResult: LlmResponse | undefined;
   let problem: string | undefined;
-  if (!deps.llm) {
+  // Staff took this conversation over (1.15): the assistant does not answer.
+  const staffHandling = info.staff_handling;
+  if (staffHandling) {
+    problem = 'staff_handling';
+  } else if (!deps.llm) {
     problem = 'ai_not_configured';
   } else if (debts.length === 0) {
     problem = 'no_open_debts';
@@ -233,6 +238,7 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   if (msg.hasMedia) needsHuman = true;
 
   const canSendNow =
+    !staffHandling &&
     Boolean(deps.sender) &&
     (deps.config.NODE_ENV === 'production' || Boolean(deps.config.WHATSAPP_DEV_REDIRECT_TO)) &&
     (deps.config.AGENT_REPLY_OUTSIDE_HOURS || withinWorkingHours(now, rules));
@@ -327,7 +333,9 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
       // A file is a "receipt" for staff only when it became a payment to approve;
       // the same receipt again, or any other picture, is shown as such (1.13).
       const fileEvent = receiptOutcome?.paymentId ? 'receipt' : receiptOutcome?.duplicate ? 'receipt_again' : 'file_sent';
-      const title = !canSendNow
+      const title = staffHandling && !msg.media
+        ? `${info.debtor_name} wrote: your team is answering this conversation`
+        : !canSendNow && !staffHandling
         ? `Reply waiting: ${info.debtor_name} wrote outside working hours`
         : receiptOutcome?.paymentId
           ? `${info.debtor_name} sent a receipt for SAR ${receiptOutcome.amount}: check and approve it`
@@ -340,7 +348,11 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
                 : intent === 'dispute'
                   ? `${info.debtor_name} disputes the amount`
                   : `${info.debtor_name} needs a reply from the team`;
-      const event = !canSendNow
+      const event = staffHandling
+        ? msg.media
+          ? fileEvent
+          : 'needs_reply'
+        : !canSendNow
         ? 'reply_held'
         : msg.media
           ? fileEvent
@@ -379,7 +391,7 @@ export async function handleInbound(deps: InboundDeps, msg: InboundMessage): Pro
   });
 
   if (!acted.replyMessageId) {
-    return { status: 'reply_held', messageId, intent, needsHuman: true };
+    return { status: staffHandling ? 'saved' : 'reply_held', messageId, intent, needsHuman: true };
   }
 
   // 5. Send the reply (free text is allowed: the person wrote to us just now).

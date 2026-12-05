@@ -5,6 +5,7 @@ import { useDebtor, useResumeDebt, useRules, useSource } from '../api/hooks';
 import { ApiError } from '../api/source';
 import { PauseDialog, RecordPaymentDialog, SendReminderDialog, canPause, canPay, canRemind, useCanEdit } from '../components/actions';
 import { Documents } from '../components/Documents';
+import { ReplyPanel } from '../components/ReplyPanel';
 import { errorText, useToast } from '../components/ui';
 import type { DebtRow, Phone, TimelineEvent } from '../api/types';
 import { Empty, ErrorState, Initials, Loading, Money, PaidBar, ReminderDots, StatusBadge } from '../components/bits';
@@ -136,6 +137,7 @@ export function DebtorPage() {
           <h2 id="journey-title" className="panel-title">
             {t('debtor.journey')}
           </h2>
+          <ReplyPanel debtorId={debtor.id} onRemind={remindable.length > 0 ? () => setDialog('remind') : undefined} />
           {timeline.length === 0 ? <Empty>{t('debtor.journeyEmpty')}</Empty> : <Timeline events={timeline} refs={debtRef} showRefs={debts.length > 1} />}
         </section>
       </div>

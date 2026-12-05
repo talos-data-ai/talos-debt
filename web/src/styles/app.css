@@ -1543,6 +1543,84 @@ button {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Who answers this debtor, and a reply by hand (1.15). */
+.reply-panel {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-end: var(--space-5, 24px);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel-sunken);
+}
+.reply-staff {
+  border-color: var(--emerald-400);
+  box-shadow: inset 3px 0 0 var(--emerald-600);
+}
+[dir='rtl'] .reply-staff {
+  box-shadow: inset -3px 0 0 var(--emerald-600);
+}
+.reply-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+.reply-who {
+  display: grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--emerald-50);
+  color: var(--emerald-700);
+}
+.reply-status {
+  flex: 1;
+  min-inline-size: 0;
+}
+.reply-title {
+  font-size: var(--text-md, 0.9375rem);
+  font-weight: 600;
+}
+.reply-note,
+.reply-hint {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.reply-form textarea {
+  resize: vertical;
+  min-block-size: 76px;
+}
+.reply-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-block-start: var(--space-2);
+}
+.reply-closed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--amber-100);
+  color: var(--amber-700);
+  font-size: var(--text-sm);
+}
+@media (max-width: 640px) {
+  .reply-head {
+    flex-wrap: wrap;
+  }
+  .reply-foot {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
 .bubble-file {
   display: inline-flex;
   align-items: center;

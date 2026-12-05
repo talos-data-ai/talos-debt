@@ -107,6 +107,11 @@ export const httpSource: DataSource = {
   pauseDebt: async (debtId, reason, until) => {
     await request('POST', `/api/debts/${debtId}/pause`, until ? { reason, until } : { reason });
   },
+  conversation: (debtorId) => request('GET', `/api/debtors/${debtorId}/conversation`),
+  replyToDebtor: async (debtorId, text) => {
+    await request('POST', `/api/debtors/${debtorId}/reply`, { text });
+  },
+  setAssistant: (debtorId, on) => request('POST', `/api/debtors/${debtorId}/assistant`, { on }),
   resumeDebt: async (debtId) => {
     await request('POST', `/api/debts/${debtId}/resume`, {});
   },

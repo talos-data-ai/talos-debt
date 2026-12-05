@@ -81,8 +81,13 @@ export interface ReplyFacts {
  * Every amount-like number (3+ digits or with decimals) must come from the
  * database or from the debtor's own message. No threats.
  */
+/** A threat, pressure, family or employer, or legal steps: never on WhatsApp (rule 4), from the AI or from staff. */
+export function hasBannedWording(text: string): boolean {
+  return BANNED.some((re) => re.test(text));
+}
+
 export function checkReply(reply: string, facts: ReplyFacts): { ok: true } | { ok: false; reason: string } {
-  if (BANNED.some((re) => re.test(reply))) return { ok: false, reason: 'banned_wording' };
+  if (hasBannedWording(reply)) return { ok: false, reason: 'banned_wording' };
 
   let text = normalizeDigits(reply);
   for (const ref of facts.allowedRefs) text = text.split(ref).join(' ');
