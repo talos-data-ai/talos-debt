@@ -26,7 +26,8 @@ export function dashboardRoutes(app: FastifyInstance, pool: pg.Pool) {
         `SELECT id, legal_name, trade_name, sector, plan, status, billing_status, cancel_at_period_end, paid_until,
                 CASE WHEN trial_ends_at IS NULL THEN NULL ELSE app.free_until(trial_ends_at, founding_member) END AS free_until,
                 app.client_messaging_block(id) AS block,
-                EXISTS (SELECT 1 FROM app.billing_cards WHERE status = 'active') AS has_card
+                EXISTS (SELECT 1 FROM app.billing_cards WHERE status = 'active') AS has_card,
+                debtor_limit, app.active_debtors() AS active_debtors
            FROM app.clients WHERE id = $1`,
         [user.clientId],
       );

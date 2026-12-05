@@ -12,6 +12,7 @@ import type {
   Approvals, DebtorDetail, DebtRow, DebtStatus, Debtor, DocumentInfo, FollowUpRules, ImportReport, Language, Notification, Phone, Summary,
   Task, Template, TimelineEvent, User, WaitingReminder, Onboarding, OnboardingStep, FileLite,
   Billing, BillingCharge, MeBilling, InvoiceDetails, InvoiceItem, Invoices, WhatsAppConnection, WhatsAppStop, Conversation,
+  BillingPeriod, PlanKey, PlanOption,
 } from './types';
 
 const CLIENT = '11111111-1111-4111-8111-111111111111';
@@ -516,8 +517,53 @@ function runNow(entry: { run: NajizRun; startedMs: number }): NajizRun {
 
 // ---------------------------------------------------------------- billing (7.6)
 
-/** Made-up amounts: never Talos's real prices, which are kept out of this public repository. */
-const DEMO_PRICE = { amount: '115.00', vat: '15.00', net: '100.00' };
+/** Made-up amounts: never Talos's real prices, which are kept out of this public repository. Net, per month; a year is ten months. */
+const DEMO_NET: Record<PlanKey, bigint> = { follow_up: 4000n, legal: 7000n, najiz: 10000n };
+const demoPrice = (plan: PlanKey, period: BillingPeriod) => {
+  const net = DEMO_NET[plan] * (period === 'yearly' ? 10n : 1n);
+  const vat = (net * 15n + 50n) / 100n;
+  return { amount: fromHalalas(net + vat), vat: fromHalalas(vat), net: fromHalalas(net) };
+};
+/** The sample company is on the Najiz plan (as in dev/seed.sql), so every screen can be shown. */
+const DEMO_PRICE = demoPrice('najiz', 'monthly');
+const RANK: Record<PlanKey, number> = { follow_up: 0, legal: 1, najiz: 2 };
+
+/** Every plan and period, and what choosing it would do (the same rules as api/src/billing/plans.ts). */
+function demoOptions(b: Billing): PlanOption[] {
+  if (b.custom_price) return [];
+  const now = NOW;
+  const paidNow = b.billing_status === 'active' && !!b.paid_until && new Date(b.paid_until).getTime() > now;
+  const out: PlanOption[] = [];
+  for (const plan of ['follow_up', 'legal', 'najiz'] as PlanKey[]) {
+    for (const period of ['monthly', 'yearly'] as BillingPeriod[]) {
+      const change: PlanOption['change'] =
+        plan === b.plan && period === b.billing_period ? 'current'
+        : !paidNow ? 'now'
+        : RANK[plan] > RANK[b.plan] ? 'upgrade'
+        : 'renewal';
+      let due: PlanOption['due_now'] = null;
+      if (change === 'upgrade') {
+        const end = new Date(b.paid_until!).getTime();
+        const total = BigInt((b.billing_period === 'yearly' ? 365 : 30) * 86_400_000);
+        const left = BigInt(Math.max(0, end - now));
+        const diff = toHalalas(demoPrice(plan, b.billing_period).net) - toHalalas(demoPrice(b.plan, b.billing_period).net);
+        const net = (diff * left * 2n + total) / (2n * total);
+        const vat = (net * 15n + 50n) / 100n;
+        due = net + vat >= 100n ? { amount: fromHalalas(net + vat), vat: fromHalalas(vat), net: fromHalalas(net) } : null;
+      }
+      out.push({ plan, period, price: demoPrice(plan, period), change, due_now: due });
+    }
+  }
+  return out;
+}
+
+/** The plan details of the sample billing, worked out again after any change. */
+function withPlan(b: Billing): Billing {
+  const active = new Set(debts.filter((d) => !['paid', 'closed', 'written_off'].includes(d.status)).map((d) => d.debtor_id)).size;
+  const next = { ...b, active_debtors: active, price: demoPrice(b.plan, b.billing_period),
+    renewal_price: demoPrice(b.next_plan ?? b.plan, b.next_billing_period ?? b.billing_period) };
+  return { ...next, options: demoOptions(next) };
+}
 export type BillingScenario = 'trial' | 'active' | 'unpaid' | 'cancelling' | 'ended';
 const BRANDS: Record<string, string> = { '4201320111111010': 'mada', '4111111111111111': 'visa', '5421080101000000': 'master', '4201320000311101': 'mada' };
 
@@ -526,19 +572,24 @@ function charge(id: string, daysAgo: number, status: BillingCharge['status'], re
   const end = new Date(start);
   end.setMonth(end.getMonth() + 1);
   return {
-    id, reason, plan: 'legal', billing_period: 'monthly', amount: DEMO_PRICE.amount, vat_amount: DEMO_PRICE.vat,
+    id, reason, plan: 'najiz', billing_period: 'monthly', amount: DEMO_PRICE.amount, vat_amount: DEMO_PRICE.vat,
     period_start: start.toISOString(), period_end: end.toISOString(), status,
     failure_code: failure ? 'declined' : null, failure_message: failure ?? null, created_at: start.toISOString(), ...card,
   };
 }
 
-function billingFor(scenario: BillingScenario): Billing {
+function billingFor(scenario: BillingScenario, plan: PlanKey = 'najiz'): Billing {
+  return withPlan({ ...billingState(scenario), plan });
+}
+
+function billingState(scenario: BillingScenario): Billing {
   const mada = { brand: 'mada', last_four: '1010' };
   const visa = { brand: 'visa', last_four: '1111' };
   const base: Billing = {
-    plan: 'legal', billing_period: 'monthly', billing_status: 'trial', trial_ends_at: ahead(9 * 24), founding_member: false,
+    plan: 'najiz', billing_period: 'monthly', billing_status: 'trial', trial_ends_at: ahead(9 * 24), founding_member: false,
     free_until: ahead(9 * 24), paid_until: null, next_charge_at: null, cancel_at_period_end: false, cancelled_at: null, block: null,
     price: DEMO_PRICE, card: null, charges: [], can_pay: false,
+    debtor_limit: 250, active_debtors: 0, custom_price: false, next_plan: null, next_billing_period: null, renewal_price: DEMO_PRICE, options: [],
     gateway: { provider: 'fake', publishable_key: 'pk_demo', tokens_url: '/demo/tokens', callback_url: '/settings/billing?card=return', metadata: { client_id: CLIENT } },
   };
   const paid = [charge('c2', 12, 'paid', 'renewal', mada), charge('c1', 42, 'paid', 'trial_end', mada)];
@@ -554,9 +605,9 @@ function billingFor(scenario: BillingScenario): Billing {
         charges: [charge('c3', 1.2, 'failed', 'renewal', visa, 'Insufficient Funds'), ...paid.map((c) => ({ ...c, ...visa }))],
       };
     case 'cancelling':
-      return { ...billingFor('active'), cancel_at_period_end: true };
+      return { ...billingState('active'), cancel_at_period_end: true };
     case 'ended':
-      return { ...billingFor('active'), billing_status: 'cancelled', cancelled_at: ago(48), paid_until: ago(48), block: 'subscription_ended', can_pay: true };
+      return { ...billingState('active'), billing_status: 'cancelled', cancelled_at: ago(48), paid_until: ago(48), block: 'subscription_ended', can_pay: true };
   }
 }
 
@@ -572,8 +623,8 @@ export const demoBilling = {
   state: billingFor('active'),
   /** Who is signed in for billing reviews: the owner (billing is for owners and admins). */
   asOwner: false,
-  set(scenario: BillingScenario, asOwner = true) {
-    this.state = billingFor(scenario);
+  set(scenario: BillingScenario, asOwner = true, plan: PlanKey = 'najiz') {
+    this.state = billingFor(scenario, plan);
     this.asOwner = asOwner;
     demoInvoices.addressGiven = false;
     demoInvoices.lastWaiting = false;
@@ -582,11 +633,16 @@ export const demoBilling = {
 };
 if (typeof location !== 'undefined') {
   const m = /[?&]billing=(trial|active|unpaid|cancelling|ended)\b/.exec(location.hash);
-  if (m) demoBilling.set(m[1] as BillingScenario);
+  // ?plan=follow_up or legal shows what a smaller plan sees (7.7).
+  const p = /[?&]plan=(follow_up|legal|najiz)\b/.exec(location.hash);
+  if (m || p) demoBilling.set((m?.[1] ?? 'active') as BillingScenario, true, (p?.[1] ?? 'najiz') as PlanKey);
 }
 const meBilling = (): MeBilling => {
   const b = demoBilling.state;
-  return { billing_status: b.billing_status, block: b.block, free_until: b.free_until, paid_until: b.paid_until, cancel_at_period_end: b.cancel_at_period_end, has_card: !!b.card };
+  return {
+    billing_status: b.billing_status, block: b.block, free_until: b.free_until, paid_until: b.paid_until, cancel_at_period_end: b.cancel_at_period_end, has_card: !!b.card,
+    debtor_limit: b.debtor_limit, active_debtors: withPlan(b).active_debtors,
+  };
 };
 const pendingCards = new Map<string, string>();
 
@@ -681,12 +737,14 @@ export const demoSource: DataSource = {
     return pause(setupNow());
   },
   authorizationTemplateUrl: () => authLetter,
+  // The sample data cannot fill in the letter: it offers the blank one.
+  authorizationLetterUrl: () => authLetter,
 
   me: () =>
     pause(
       demoBilling.asOwner
         ? { user: { id: 'u1', fullName: 'Khalid Al-Nokhba', role: 'owner' as const },
-            client: { id: CLIENT, legal_name: 'Al Nokhba Delivery Co.', trade_name: 'Al Nokhba Delivery', sector: 'logistics', plan: 'legal', status: 'active', ...meBilling() } }
+            client: { id: CLIENT, legal_name: 'Al Nokhba Delivery Co.', trade_name: 'Al Nokhba Delivery', sector: 'logistics', plan: demoBilling.state.plan, status: 'active', ...meBilling() } }
         : setup.signedUpAs
         ? {
             user: { id: 'u1', fullName: setup.signedUpAs, role: 'owner' as const },
@@ -696,7 +754,7 @@ export const demoSource: DataSource = {
             },
           }
         : { user: { id: 'u1', fullName: 'Noura Al-Qahtani', role: 'staff' as const },
-            client: { id: CLIENT, legal_name: 'Al Nokhba Delivery Co.', trade_name: 'Al Nokhba Delivery', sector: 'logistics', plan: 'legal', status: 'active', ...meBilling() } },
+            client: { id: CLIENT, legal_name: 'Al Nokhba Delivery Co.', trade_name: 'Al Nokhba Delivery', sector: 'logistics', plan: demoBilling.state.plan, status: 'active', ...meBilling() } },
     ),
   whatsapp: () => pause(whatsappNow()),
   connectWhatsApp: async (input) => {
@@ -767,7 +825,43 @@ export const demoSource: DataSource = {
     await pause(null);
     const b = demoBilling.state;
     b.cancel_at_period_end = cancel;
+    demoBilling.state = withPlan(b);
     return { ends_at: b.paid_until ?? b.free_until };
+  },
+  changePlan: async (plan, period) => {
+    await pause(null);
+    const b = demoBilling.state;
+    if (b.custom_price) throw new ApiError(409, 'custom_plan', 'Your company has its own price. Ask Talos to change your plan.');
+    if (b.cancel_at_period_end) throw new ApiError(409, 'cancelling', 'Keep your subscription first, then change your plan');
+    const option = demoOptions(b).find((o) => o.plan === plan && o.period === period)!;
+    let result: Awaited<ReturnType<DataSource['changePlan']>>;
+    if (option.change === 'current') {
+      b.next_plan = null;
+      b.next_billing_period = null;
+      result = { status: 'kept' };
+    } else if (option.change === 'renewal') {
+      b.next_plan = plan;
+      b.next_billing_period = period;
+      result = { status: 'changed', when: 'renewal', at: b.paid_until };
+    } else {
+      if (option.change === 'upgrade' && option.due_now) {
+        if (b.card?.last_four === '1101') throw new ApiError(402, 'payment_failed', 'Insufficient Funds');
+        b.charges = [{ ...b.charges[0]!, id: `up${b.charges.length}`, reason: 'upgrade', plan, amount: option.due_now.amount, vat_amount: option.due_now.vat,
+          period_start: new Date(NOW).toISOString(), period_end: b.paid_until!, created_at: new Date(NOW).toISOString() }, ...b.charges];
+      }
+      b.plan = plan;
+      b.next_plan = null;
+      b.next_billing_period = null;
+      if (option.change === 'now') b.billing_period = period;
+      // A bigger plan starts at once; another period chosen with it, at the renewal.
+      else if (period !== b.billing_period) {
+        b.next_plan = plan;
+        b.next_billing_period = period;
+      }
+      result = { status: 'changed', when: 'now', at: null };
+    }
+    demoBilling.state = withPlan(b);
+    return result;
   },
   totals: () => {
     const open = debts.filter((d) => !['paid', 'closed', 'written_off'].includes(d.status));

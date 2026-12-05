@@ -683,6 +683,65 @@ BEGIN
   RAISE NOTICE 'PASS 21: held replies wait one per person, per company, and are never deleted';
 END $$;
 
+-- ---------------------------------------------------------------------
+-- 22. Plans: only the system changes them, and new debtors fit the plan (0020)
+-- ---------------------------------------------------------------------
+DO $$
+DECLARE c uuid := '11111111-1111-4111-8111-111111111111';
+        o uuid := 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+        d uuid := '33333333-3333-4333-8333-000000000003';
+        n int;
+        nd uuid := gen_random_uuid();
+BEGIN
+  PERFORM set_config('app.client_id', c::text, true);
+  PERFORM set_config('app.actor_type', 'user', true);
+  BEGIN
+    UPDATE app.clients SET plan = CASE WHEN plan = 'follow_up' THEN 'najiz' ELSE 'follow_up' END WHERE id = c;
+    RAISE EXCEPTION 'CHECK 22a FAILED: staff changed the plan without the system';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  BEGIN
+    UPDATE app.clients SET debtor_limit = 10000 WHERE id = c;
+    RAISE EXCEPTION 'CHECK 22b FAILED: staff raised their own debtor limit';
+  EXCEPTION WHEN insufficient_privilege THEN NULL;
+  END;
+  PERFORM set_config('app.actor_type', 'system', true);
+  BEGIN
+    UPDATE app.clients SET next_plan = 'najiz' WHERE id = c;
+    RAISE EXCEPTION 'CHECK 22c FAILED: a next plan with no period';
+  EXCEPTION WHEN check_violation THEN NULL;
+  END;
+  n := app.active_debtors();
+  -- Earlier checks in this transaction pay some debts: take a debtor who is active now.
+  SELECT x.id INTO d FROM app.debtors x
+   WHERE x.status <> 'closed' AND EXISTS (SELECT 1 FROM app.debts t WHERE t.debtor_id = x.id AND app.debt_is_active(t.status))
+   LIMIT 1;
+  ASSERT n > 0, 'CHECK 22d FAILED: no active debtors counted';
+  -- Exactly full: a new debt for a debtor already active still fits; a new active debtor does not.
+  UPDATE app.clients SET debtor_limit = n WHERE id = c;
+  INSERT INTO app.debts (client_id, debtor_id, ref_code, amount_original, amount_outstanding, reason)
+    VALUES (c, d, 'CHK-22-1', 10, 10, 'check 22');
+  INSERT INTO app.debtors (id, client_id, ref_code, id_type, id_number, full_name)
+    VALUES (nd, c, 'D-CHK22', 'iqama', '2999999922', 'Check 22 Debtor');
+  BEGIN
+    INSERT INTO app.debts (client_id, debtor_id, ref_code, amount_original, amount_outstanding, reason)
+      VALUES (c, nd, 'CHK-22-2', 10, 10, 'check 22');
+    RAISE EXCEPTION 'CHECK 22e FAILED: a debtor above the plan''s limit was added';
+  EXCEPTION WHEN SQLSTATE 'TLLIM' THEN NULL;
+  END;
+  -- A paid debt does not make anyone active.
+  INSERT INTO app.debts (client_id, debtor_id, ref_code, amount_original, amount_outstanding, reason, status)
+    VALUES (c, nd, 'CHK-22-3', 10, 0, 'check 22', 'paid');
+  UPDATE app.clients SET debtor_limit = n + 1 WHERE id = c;
+  INSERT INTO app.debts (client_id, debtor_id, ref_code, amount_original, amount_outstanding, reason)
+    VALUES (c, nd, 'CHK-22-4', 10, 10, 'check 22');
+  ASSERT app.active_debtors() = n + 1, 'CHECK 22f FAILED: the new debtor is not counted';
+  PERFORM set_config('app.client_id', o::text, true);
+  ASSERT app.active_debtors() = 0, 'CHECK 22g FAILED: another company''s debtors counted';
+  PERFORM set_config('app.client_id', c::text, true);
+  RAISE NOTICE 'PASS 22: plans are changed only by the system, and new debtors fit the plan';
+END $$;
+
 ROLLBACK;
 \echo 'All database checks passed.'
 
