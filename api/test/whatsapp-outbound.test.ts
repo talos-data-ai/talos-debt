@@ -136,6 +136,18 @@ describe('configuration safety', () => {
 }, 20_000);
 
 describe('sending a reminder', () => {
+  it('once Urdu is turned on after its check, an Urdu speaker gets the Urdu template (1.10b)', async () => {
+    const sender = new FakeSender();
+    sender.next = { ok: true, providerMessageId: 'wamid.FAKE_UR' };
+    const app = await makeApp({ sender, config: configWith({ WHATSAPP_TEMPLATE_LANGUAGES: 'ar,en,ur' }) });
+    const res = await send(app, IMRAN_DEBT);
+    expect(res.statusCode, res.body).toBe(200);
+    expect(sender.sent[0]).toMatchObject({ templateName: 'payment_follow_up', languageCode: 'ur' });
+    const msg = await admin.query(`SELECT body FROM app.messages WHERE id = $1`, [res.json().messageId]);
+    expect(msg.rows[0].body).toContain('ریال');
+    expect(msg.rows[0].body).toContain('Imran Khan Demo');
+  });
+
   it('sends the template and records the message', async () => {
     const sender = new FakeSender();
     const app = await makeApp({ sender });
@@ -146,7 +158,8 @@ describe('sending a reminder', () => {
     const body = res.json();
     expect(body).toMatchObject({ status: 'sent', to: MY_PHONE, redirected: true, providerMessageId: 'wamid.FAKE1' });
 
-    // Debtor prefers Urdu; there is no Urdu template, so Arabic is used, with values from the database.
+    // Debtor prefers Urdu; Urdu is not turned on yet (WHATSAPP_TEMPLATE_LANGUAGES, until a native speaker has
+    // checked it), so Arabic is used, with values from the database.
     expect(sender.sent).toHaveLength(1);
     expect(sender.sent[0]).toMatchObject({
       phoneNumberId: '1234567890',

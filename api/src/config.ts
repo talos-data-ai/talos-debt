@@ -45,6 +45,14 @@ const schema = z.object({
   // Each company connects its own number (Talos as a Meta Tech Provider, 0013).
   // off: not offered. fake: a pretend Meta (tests and development). meta: the real one.
   WHATSAPP_CONNECT: z.enum(['off', 'fake', 'meta']).default('off'),
+  // The languages of Talos's templates copied to companies and sent to Meta (1.10b). Urdu, Bengali
+  // and Hindi are added once a native speaker has checked them (migration 0021). Arabic and English always.
+  WHATSAPP_TEMPLATE_LANGUAGES: z
+    .string()
+    .default('ar,en')
+    .transform((v) => [...new Set(v.split(',').map((x) => x.trim()).filter(Boolean))])
+    .refine((l) => l.every((x) => ['ar', 'en', 'ur', 'bn', 'hi'].includes(x)), 'only ar, en, ur, bn and hi')
+    .refine((l) => l.includes('ar') && l.includes('en'), 'must include ar and en'),
   // The Meta app (its secret is WHATSAPP_APP_SECRET) and its Embedded Signup configuration.
   META_APP_ID: z.string().regex(/^[0-9]+$/, 'must be digits').optional(),
   META_CONFIG_ID: z.string().regex(/^[0-9]+$/, 'must be digits').optional(),
