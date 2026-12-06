@@ -191,6 +191,8 @@ export async function sendReminder(
     if (!phone) throw new SendBlocked('no_active_phone', 'Debtor has no active WhatsApp number');
 
     // Client's own template first, then the Talos default; debtor's language, then Arabic, then English.
+    // Only languages turned on (WHATSAPP_TEMPLATE_LANGUAGES): a draft not yet checked by a native speaker is never used (1.10b).
+    const languages = [debt.preferred_language, 'ar', 'en'].filter((l) => config.WHATSAPP_TEMPLATE_LANGUAGES.includes(l));
     const template = (
       await db.query<{ id: string; meta_template_name: string; language: string; body: string; variables: string[] }>(
         `SELECT id, meta_template_name, language, body, variables
@@ -201,7 +203,7 @@ export async function sendReminder(
             AND (client_id IS NOT NULL OR NOT $4)
           ORDER BY (client_id IS NULL), array_position($2::text[], language)
           LIMIT 1`,
-        [purpose, [debt.preferred_language, 'ar', 'en'], Boolean(config.WHATSAPP_DEV_TEMPLATE), debt.sender_is_own],
+        [purpose, languages, Boolean(config.WHATSAPP_DEV_TEMPLATE), debt.sender_is_own],
       )
     ).rows[0];
     if (!template) throw new SendBlocked('no_template', `No approved "${purpose}" template`);

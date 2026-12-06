@@ -205,9 +205,11 @@ async function saveNumber(
 }
 
 /**
- * Copies Talos's templates to the company (all languages) and sends the ones
- * not yet sent to the company's WhatsApp account. Safe to run again: a template
- * Meta already has is not sent twice.
+ * Copies Talos's templates to the company (in the languages of
+ * WHATSAPP_TEMPLATE_LANGUAGES: a language joins once a native speaker has
+ * checked it) and sends the ones not yet sent to the company's WhatsApp
+ * account. Safe to run again: a template Meta already has is not sent twice,
+ * and "try again" (POST /api/whatsapp/retry) adds a language added since.
  */
 export async function submitTemplates(deps: ConnectDeps, ctx: TenantContext, wabaId: string, token: string) {
   const { meta } = needs(deps);
@@ -216,8 +218,9 @@ export async function submitTemplates(deps: ConnectDeps, ctx: TenantContext, wab
       `INSERT INTO app.message_templates (client_id, purpose, language, meta_template_name, meta_category, body, variables, approval_status)
        SELECT app.current_client_id(), t.purpose, t.language, t.meta_template_name, t.meta_category, t.body, t.variables, 'draft'
          FROM app.message_templates t
-        WHERE t.client_id IS NULL AND t.purpose <> 'nafath_code'
+        WHERE t.client_id IS NULL AND t.purpose <> 'nafath_code' AND t.language = ANY($1::text[])
        ON CONFLICT (client_id, meta_template_name, language) DO NOTHING`,
+      [deps.config.WHATSAPP_TEMPLATE_LANGUAGES],
     );
     const company = (
       await db.query<{ name: string }>(`SELECT coalesce(trade_name, legal_name) AS name FROM app.clients WHERE id = app.current_client_id()`)
