@@ -27,6 +27,7 @@ import { PASSWORD_MAX, PASSWORD_MIN, hashPassword, newToken, tokenDigest } from 
 import { RateLimiter } from '../login/routes.js';
 import { CSRF_HEADER, sessionCookie } from '../login/session.js';
 import { cleanFileName, detectFileType, insertDocumentRow, storeFile, type NewDocument } from '../storage/documents.js';
+import { fillLetter, letterTemplate, riyadhDate } from '../onboarding/letter.js';
 import type { FileStorage } from '../storage/storage.js';
 import { parseOr400 } from '../validation.js';
 import { readUpload } from './upload.js';
@@ -294,13 +295,39 @@ export function signUpRoutes(app: FastifyInstance, deps: SignUpDeps) {
   });
 }
 
-export function onboardingRoutes(app: FastifyInstance, deps: { pool: pg.Pool; storage: FileStorage }) {
-  const { pool, storage } = deps;
+export function onboardingRoutes(app: FastifyInstance, deps: { pool: pg.Pool; storage: FileStorage; config: Config; now?: () => Date }) {
+  const { pool, storage, config } = deps;
   const admins = { preHandler: requireRole(ADMINS) };
   const view = (user: AuthUser) => withTenant(pool, tenantOf(user), (db) => loadOnboarding(db));
   const send = async (reply: FastifyReply, user: AuthUser) => reply.send({ onboarding: await view(user) });
 
   app.get('/api/onboarding', async (req, reply) => send(reply, req.user!));
+
+  // The authorization letter with the company's details filled in (7.5c), for the owner and admins.
+  // The owner's ID number and the position are never filled: they are written by hand.
+  app.get('/api/onboarding/authorization-letter', admins, async (req, reply) => {
+    const c = await withTenant(pool, tenantOf(req.user!), async (db) =>
+      (
+        await db.query<{ legal_name: string; cr_number: string | null; unified_number: string | null; owner_name: string | null }>(
+          `SELECT legal_name, cr_number, unified_number, owner_name FROM app.clients WHERE id = app.current_client_id()`,
+        )
+      ).rows[0]!,
+    );
+    const letter = await fillLetter(letterTemplate(), {
+      date: riyadhDate((deps.now ?? (() => new Date()))()),
+      talosName: config.LEGAL_NAME ?? config.SELLER_NAME ?? null,
+      talosCr: config.LEGAL_CR ?? config.SELLER_CR ?? null,
+      companyName: c.legal_name,
+      companyCr: c.cr_number,
+      unifiedNumber: c.unified_number,
+      representative: c.owner_name,
+    });
+    return reply
+      .header('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+      .header('content-disposition', 'attachment; filename="authorization-letter.docx"')
+      .header('cache-control', 'no-store')
+      .send(letter);
+  });
 
   app.patch<{ Params: { step: string } }>('/api/onboarding/:step', admins, async (req, reply) => {
     const user = req.user!;

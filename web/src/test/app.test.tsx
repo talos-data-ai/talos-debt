@@ -1091,6 +1091,8 @@ describe('sign-up and onboarding (7.5)', () => {
     // Authorization: the letter to sign is a Word file to download.
     await user.click(screen.getByRole('button', { name: new RegExp(en('welcome.step.authorization')) }));
     expect(await screen.findByRole('link', { name: en('welcome.authDownload') })).toHaveAttribute('download', 'authorization-letter.docx');
+    // The owner's letter comes with the company's details already in it (7.5c).
+    expect(screen.getByText(en('welcome.auth1Filled'))).toBeInTheDocument();
 
     // WhatsApp: the company says whether the number stays on the Business app, then Meta's window opens.
     await user.click(screen.getByRole('button', { name: new RegExp(en('welcome.step.whatsapp')) }));
@@ -1441,5 +1443,13 @@ describe('plans (7.7)', () => {
     const n = { id: 'p1', kind: 'system' as const, title: 'x', target_table: 'billing', target_id: null, read_at: null, created_at: '2026-12-06T10:00:00Z', data: { event: 'plan_changed' as const, plan: 'najiz' as const } };
     expect(notificationText(n, (k, v) => translate('en', k, v))).toBe(en('note.plan_changed', { plan: en('plan.najiz') }));
     expect(notificationLink(n)).toBe('/settings/billing');
+  });
+});
+
+describe('the authorization letter (7.5c)', () => {
+  it('owners and admins download it filled in from the API; others get the blank one', async () => {
+    const { httpSource } = await import('../api/http');
+    expect(httpSource.authorizationLetterUrl()).toBe('/api/onboarding/authorization-letter');
+    expect(httpSource.authorizationTemplateUrl()).not.toContain('/api/');
   });
 });

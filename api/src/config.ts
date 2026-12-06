@@ -116,6 +116,10 @@ const schema = z.object({
   ZATCA_CSID_TOKEN: z.string().optional(),
   ZATCA_CSID_SECRET: z.string().optional(),
   ZATCA_API_URL: z.url().optional(),
+  // Talos's legal name and commercial registration, as on the website's legal pages (site/.env):
+  // printed on the authorization letter each company signs (7.5c). Without them those blanks stay to fill by hand.
+  LEGAL_NAME: z.string().max(200).optional().or(z.literal('').transform(() => undefined)),
+  LEGAL_CR: z.string().regex(/^[0-9]{10}$/, 'must have 10 digits').optional().or(z.literal('').transform(() => undefined)),
   // The seller printed on every invoice: Talos's establishment, as registered for VAT.
   SELLER_NAME: z.string().optional(),
   SELLER_VAT_NUMBER: z.string().regex(/^3\d{13}3$/, 'must have 15 digits and start and end with 3').optional().or(z.literal('').transform(() => undefined)),

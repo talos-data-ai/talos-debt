@@ -73,6 +73,7 @@ export const httpSource: DataSource = {
     return (await request<{ onboarding: Onboarding }>('POST', '/api/onboarding/files', form)).onboarding;
   },
   authorizationTemplateUrl: () => authLetter,
+  authorizationLetterUrl: () => '/api/onboarding/authorization-letter',
   forgotPassword: async (email) => {
     await request('POST', '/api/auth/forgot', { email }, { auth: false });
   },
