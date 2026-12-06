@@ -22,6 +22,7 @@ import type { FileStorage } from '../storage/storage.js';
 import type pg from 'pg';
 import { z } from 'zod';
 import { EDITOR_ROLES, REVIEWER_ROLES, requireRole, tenantOf, type Role } from '../auth.js';
+import { requirePlan } from '../billing/plans.js';
 import { withTenant } from '../db.js';
 import { idNumber, phone } from '../intake/normalize.js';
 import { loadDetail, loadRows, missingOf, toRow } from '../legal/case.js';
@@ -80,6 +81,8 @@ export interface LegalDeps {
 }
 
 export function legalRoutes(app: FastifyInstance, { pool, storage, pdf }: LegalDeps) {
+  // Reading cases stays open on every plan (a company keeps its history); acting on them is the Legal plan (7.7).
+  const legalPlan = requirePlan(pool, 'legal');
   app.get('/api/legal', async (req) => {
     const items = await withTenant(pool, tenantOf(req.user!), async (db) => (await loadRows(db)).map(toRow));
     return { items };
@@ -93,7 +96,7 @@ export function legalRoutes(app: FastifyInstance, { pool, storage, pdf }: LegalD
     return detail;
   });
 
-  app.patch('/api/legal/:id/details', { preHandler: requireRole(EDITOR_ROLES) }, async (req, reply) => {
+  app.patch('/api/legal/:id/details', { preHandler: [requireRole(EDITOR_ROLES), legalPlan] }, async (req, reply) => {
     const p = parseOr400(idParam, req.params, reply);
     if (!p) return;
     const body = parseOr400(detailsBody, req.body ?? {}, reply);
@@ -153,7 +156,7 @@ export function legalRoutes(app: FastifyInstance, { pool, storage, pdf }: LegalD
     return result.detail;
   });
 
-  app.post('/api/legal/:id/approve', { preHandler: requireRole(REVIEWER_ROLES) }, async (req, reply) => {
+  app.post('/api/legal/:id/approve', { preHandler: [requireRole(REVIEWER_ROLES), legalPlan] }, async (req, reply) => {
     const p = parseOr400(idParam, req.params, reply);
     if (!p) return;
     const body = parseOr400(approveBody, req.body ?? {}, reply);
@@ -224,7 +227,7 @@ export function legalRoutes(app: FastifyInstance, { pool, storage, pdf }: LegalD
     return result.detail;
   });
 
-  app.post('/api/legal/:id/status', { preHandler: requireRole(REVIEWER_ROLES) }, async (req, reply) => {
+  app.post('/api/legal/:id/status', { preHandler: [requireRole(REVIEWER_ROLES), legalPlan] }, async (req, reply) => {
     const p = parseOr400(idParam, req.params, reply);
     if (!p) return;
     const body = parseOr400(statusBody, req.body ?? {}, reply);
@@ -268,7 +271,7 @@ export function legalRoutes(app: FastifyInstance, { pool, storage, pdf }: LegalD
     return result.detail;
   });
 
-  app.post('/api/legal/:id/pack', { preHandler: requireRole(REVIEWER_ROLES) }, async (req, reply) => {
+  app.post('/api/legal/:id/pack', { preHandler: [requireRole(REVIEWER_ROLES), legalPlan] }, async (req, reply) => {
     const p = parseOr400(idParam, req.params, reply);
     if (!p) return;
     const user = req.user!;

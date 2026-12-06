@@ -10,6 +10,11 @@ import type { MessageKey } from '../i18n';
 
 export const PLANS: PlanKey[] = ['follow_up', 'legal', 'najiz'];
 
+const RANK: Record<PlanKey, number> = { follow_up: 0, legal: 1, najiz: 2 };
+
+/** Each plan has everything in the plan before it (7.7; the API checks again). */
+export const planIncludes = (have: PlanKey | null | undefined, needed: PlanKey) => !!have && RANK[have] >= RANK[needed];
+
 /** Only what each plan adds to the one before it. */
 export const NEW_IN_PLAN: Record<PlanKey, MessageKey[]> = {
   follow_up: ['planf.reminders', 'planf.replies', 'planf.promises', 'planf.receipts', 'planf.dashboard', 'planf.summary'],

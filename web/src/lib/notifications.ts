@@ -20,6 +20,7 @@ export function notificationText(n: Notification, t: I18n['t'], formatDate?: I18
     status: d.status ?? '',
     phone: d.phone ?? '',
     language: d.language ? t(`lang.${d.language}` as Parameters<typeof t>[0]) : '',
+    plan: d.plan ? t(`plan.${d.plan}` as Parameters<typeof t>[0]) : '',
   };
   const event = d.event ?? legacyEvent(n);
   switch (event) {
@@ -67,6 +68,7 @@ export function notificationText(n: Notification, t: I18n['t'], formatDate?: I18
     case 'receipt_again':
     case 'file_sent':
     case 'held_expired':
+    case 'plan_changed':
       return t(`note.${event}`, vars);
     default:
       return n.title;

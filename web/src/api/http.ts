@@ -39,7 +39,8 @@ async function request<T>(method: string, url: string, body?: unknown, opts: { a
     const fields = Array.isArray(data.errors) ? (data.errors as { field: string; message: string }[]) : [];
     // A refused form names its first problem in plain words, without the field's code name.
     const message = data.error === 'bad_request' && fields[0] ? fields[0].message : (data.message ?? fields[0]?.message);
-    throw new ApiError(res.status, String(data.error ?? 'error'), String(message ?? 'Something went wrong'), fields);
+    const { error: _code, message: _message, errors: _errors, ...details } = data;
+    throw new ApiError(res.status, String(data.error ?? 'error'), String(message ?? 'Something went wrong'), fields, details);
   }
   return data as T;
 }
@@ -183,6 +184,7 @@ export const httpSource: DataSource = {
   confirmCard: (token) => request('POST', '/api/billing/cards/confirm', token ? { token } : {}),
   payNow: () => request('POST', '/api/billing/pay', {}),
   setCancel: (cancel) => request('POST', '/api/billing/cancel', { cancel }),
+  changePlan: (plan, period) => request('POST', '/api/billing/plan', { plan, period }),
   invoices: () => request('GET', '/api/billing/invoices'),
   saveInvoiceDetails: (input) => request('PATCH', '/api/billing/details', input),
   invoiceUrl: (id, format) => `/api/billing/invoices/${encodeURIComponent(id)}/${format}`,

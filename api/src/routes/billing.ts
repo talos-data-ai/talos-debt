@@ -6,9 +6,11 @@ import { requireRole, tenantOf } from '../auth.js';
 import {
   addPendingCard,
   cancelEmail,
+  changePlan,
   chargeClient,
   checkPayment,
   confirmCard,
+  currentPeriod,
   dueReason,
   finishCharge,
   sendMails,
@@ -19,7 +21,8 @@ import {
 } from '../billing/billing.js';
 import { FAKE_CARDS, FakeGateway } from '../billing/gateway.js';
 import { buyerDetails, creditRefund, invoicingOn, missingForInvoice } from '../billing/invoices.js';
-import { priceFor } from '../billing/pricing.js';
+import { planOptions } from '../billing/plans.js';
+import { clientPrice, PLANS } from '../billing/pricing.js';
 import { withTenant } from '../db.js';
 import { parseOr400 } from '../validation.js';
 
@@ -30,6 +33,7 @@ import { parseOr400 } from '../validation.js';
  *   POST /api/billing/cards/confirm   after the bank's confirmation: make it the company's card, and pay if due
  *   POST /api/billing/pay             pay now with the saved card (after a failed payment, or to subscribe again)
  *   POST /api/billing/cancel          cancel at the end of the period, or undo it ({ cancel: false })
+ *   POST /api/billing/plan            change plan or period (7.7): now, at renewal, or an upgrade paid now
  *
  * The card number never reaches this API: the browser sends it straight to
  * the provider. The token is never sent back to the browser.
@@ -39,6 +43,7 @@ const BILLING_ROLES = ['owner', 'admin'] as const;
 const tokenBody = z.object({ token: z.string().regex(/^token_[A-Za-z0-9_]{6,100}$/, 'not a card token') }).strict();
 const confirmBody = z.object({ token: z.string().regex(/^token_[A-Za-z0-9_]{6,100}$/).optional() }).strict();
 const cancelBody = z.object({ cancel: z.boolean() }).strict();
+const planBody = z.object({ plan: z.enum(PLANS), period: z.enum(['monthly', 'yearly']) }).strict();
 
 function chargeReply(out: ChargeOutcome): { code: number; body: object } {
   switch (out.status) {
@@ -68,7 +73,8 @@ export function billingRoutes(app: FastifyInstance, deps: BillingDeps) {
       const c = (
         await db.query(
           `SELECT plan, billing_period, billing_status, trial_ends_at, founding_member, paid_until, next_charge_at,
-                  cancel_at_period_end, cancelled_at,
+                  cancel_at_period_end, cancelled_at, debtor_limit, app.active_debtors() AS active_debtors,
+                  custom_monthly, custom_yearly, next_plan, next_billing_period,
                   CASE WHEN trial_ends_at IS NULL THEN NULL ELSE app.free_until(trial_ends_at, founding_member) END AS free_until,
                   app.client_messaging_block(id) AS block
              FROM app.clients WHERE id = app.current_client_id()`,
@@ -87,9 +93,15 @@ export function billingRoutes(app: FastifyInstance, deps: BillingDeps) {
         )
       ).rows;
       const now = deps.now();
+      const period = await currentPeriod(db, c);
+      const { custom_monthly, custom_yearly, ...rest } = c;
       return {
-        ...c,
-        price: pricing ? priceFor(pricing, c.plan, c.billing_period) : null,
+        ...rest,
+        custom_price: Boolean(custom_monthly),
+        price: pricing ? clientPrice(pricing, c, c.plan, c.billing_period) : null,
+        // What the next renewal costs: a change chosen for it (7.7) included.
+        renewal_price: pricing ? clientPrice(pricing, c, c.next_plan ?? c.plan, c.next_billing_period ?? c.billing_period) : null,
+        options: pricing ? planOptions(pricing, c, period, now) : [],
         vat_included_in_list_price: pricing ? pricing.vat === 'included' : null,
         card,
         charges,
@@ -150,6 +162,30 @@ export function billingRoutes(app: FastifyInstance, deps: BillingDeps) {
     const user = req.user!;
     const r = chargeReply(await chargeClient(deps, user.clientId, 'pay_now', user.userId));
     return reply.code(r.code).send(r.body);
+  });
+
+  // Change plan or period (7.7). See api/src/billing/plans.ts for when it happens.
+  app.post('/api/billing/plan', { preHandler: requireRole(BILLING_ROLES) }, async (req, reply) => {
+    const body = parseOr400(planBody, req.body, reply);
+    if (!body) return;
+    const user = req.user!;
+    const out = await changePlan(deps, user.clientId, user.userId, body.plan, body.period);
+    switch (out.status) {
+      case 'changed':
+        return { status: 'changed', when: out.when, at: out.at };
+      case 'kept':
+        return { status: 'kept' };
+      case 'custom':
+        return reply.code(409).send({ error: 'custom_plan', message: 'Your company has its own price. Ask Talos to change your plan.' });
+      case 'cancelling':
+        return reply.code(409).send({ error: 'cancelling', message: 'Keep your subscription first, then change your plan' });
+      case 'paid':
+        return { status: 'changed', when: 'now', at: null, charge_id: out.chargeId };
+      default: {
+        const r = chargeReply(out as ChargeOutcome);
+        return reply.code(r.code).send(r.body);
+      }
+    }
   });
 
   app.post('/api/billing/cancel', { preHandler: requireRole(BILLING_ROLES) }, async (req, reply) => {

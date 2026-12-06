@@ -125,6 +125,8 @@ beforeAll(async () => {
   pool = createPool(API_URL);
   worker = createPool(WORKER_URL);
   admin = new pgLib.Pool({ connectionString: ADMIN_URL });
+  // The prices below are worked out for the Legal plan (the sample company is on Najiz).
+  await admin.query(`UPDATE app.clients SET plan = 'legal' WHERE id = $1`, [CLIENT]);
   await admin.query(
     `INSERT INTO app.clients (id, legal_name, cr_number, owner_name, owner_phone, owner_email, status, authorization_signed_at, plan)
      VALUES ($1, 'Other Invoice Client', '0000000077', 'Other', '+966500000277', 'p4@test.example', 'active', now(), 'najiz')`,

@@ -31,6 +31,9 @@ export type ClientBlock =
 
 /** What every page needs to show a billing notice. */
 export interface MeBilling {
+  /** Active debtors the plan covers, and how many there are now (7.7). */
+  debtor_limit: number;
+  active_debtors: number;
   billing_status: BillingStatus;
   block: ClientBlock | null;
   free_until: string | null;
@@ -48,7 +51,7 @@ export interface BillingCard {
 
 export interface BillingCharge {
   id: string;
-  reason: 'trial_end' | 'renewal' | 'retry' | 'pay_now';
+  reason: 'trial_end' | 'renewal' | 'retry' | 'pay_now' | 'upgrade';
   plan: 'follow_up' | 'legal' | 'najiz';
   billing_period: 'monthly' | 'yearly';
   amount: Money;
@@ -91,7 +94,32 @@ export interface Billing {
   can_pay: boolean;
   /** Null until payments are set up. */
   gateway: BillingGateway | null;
+  /** Active debtors the plan covers, and how many there are now (7.7). */
+  debtor_limit: number;
+  active_debtors: number;
+  /** Talos gave the company its own price: the plan is changed by asking Talos. */
+  custom_price: boolean;
+  /** A change chosen during the paid period, made when it ends. */
+  next_plan: PlanKey | null;
+  next_billing_period: BillingPeriod | null;
+  /** What the next renewal costs, that change included. */
+  renewal_price: { amount: Money; vat: Money; net: Money } | null;
+  /** Every plan and period with what choosing it would do. Empty with the company's own price. */
+  options: PlanOption[];
 }
+
+export interface PlanOption {
+  plan: PlanKey;
+  period: BillingPeriod;
+  price: { amount: Money; vat: Money; net: Money };
+  /** current: the plan now. now: at once. upgrade: at once, paying due_now for the days left. renewal: when the paid period ends. */
+  change: 'current' | 'now' | 'upgrade' | 'renewal';
+  due_now: { amount: Money; vat: Money; net: Money } | null;
+}
+
+export type PlanChangeResult =
+  | { status: 'changed'; when: 'now' | 'renewal'; at: string | null; charge_id?: string }
+  | { status: 'kept' };
 
 /** The company's details printed on its tax invoices (7.8). */
 export interface InvoiceDetails {
@@ -306,8 +334,10 @@ export interface NotificationData {
     | 'billing_paid' | 'billing_failed' | 'trial_ending' | 'trial_ended' | 'renewal_soon' | 'subscription_cancelled' | 'subscription_ended'
     | 'invoice_ready' | 'credit_note_ready' | 'invoice_rejected' | 'invoice_details_needed'
     | 'whatsapp_connected' | 'whatsapp_problem' | 'template_refused' | 'whatsapp_name_declined' | 'whatsapp_quality'
-    | 'receipt_again' | 'file_sent' | 'held_expired';
+    | 'receipt_again' | 'file_sent' | 'held_expired' | 'plan_changed';
   name?: string;
+  /** The plan a company moved to (plan_changed). */
+  plan?: PlanKey;
   /** The company's WhatsApp number (whatsapp_*). */
   phone?: string;
   /** A template's language (template_refused). */
