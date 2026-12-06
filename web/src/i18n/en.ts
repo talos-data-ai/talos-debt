@@ -851,7 +851,7 @@ export const en = {
   'welcome.idCheck': 'This ID number is not valid. Check that no digit is mistyped.',
   'welcome.vatBad': 'A VAT number has 15 digits and starts and ends with 3',
   'welcome.auth1': 'Download the letter and fill in your company’s details, as on the commercial registration.',
-  'welcome.auth1Filled': 'Download the letter: your company’s details are already in it. Check them against the commercial registration, then write the ID number and position by hand.',
+  'welcome.auth1Filled': 'Download the letter: your company’s details are already in it. Check them against the commercial registration, then write the position by hand.',
   'welcome.auth2': 'The owner signs it and stamps it with the company stamp.',
   'welcome.auth3': 'Upload the signed letter as a PDF.',
   'welcome.authDownload': 'Download the letter',

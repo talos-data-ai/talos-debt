@@ -4,9 +4,10 @@
  * The wording is the lawyer's (approved 26 November 2026) and never changes
  * here: only the blank lines (twenty dots or more) are filled, in the
  * paragraphs listed in BLANKS, in order. A blank with nothing to put in it
- * stays a dotted line, to be written by hand. The owner's ID number is never
- * filled: only its last four digits ever leave the API. The position is left
- * for the person who signs.
+ * stays a dotted line, to be written by hand. The owner's full ID number is
+ * filled (Sal, 6 December 2026): this letter, downloaded by the company's own
+ * owners and admins, is the one place it leaves the API; everywhere else only
+ * its last four digits do. The position is left for the person who signs.
  *
  * api/assets/authorization-letter.docx is the same file as the one the
  * dashboard offers (web/src/assets); a test checks they are identical.
@@ -23,22 +24,26 @@ export interface LetterFacts {
   companyCr: string | null;
   unifiedNumber: string | null;
   representative: string | null;
+  /** The owner's ID number, in full. */
+  representativeId: string | null;
 }
 
 const DOTS = /\.{20,}/g;
 
 type Fill = (f: LetterFacts) => (string | null)[];
-const intro: Fill = (f) => [f.companyName, f.companyCr, f.unifiedNumber, f.representative, null, null];
+const intro: Fill = (f) => [f.companyName, f.companyCr, f.unifiedNumber, f.representative, f.representativeId, null];
 /** Each paragraph with blanks: how it starts, and what goes in its blanks, in order. */
 export const BLANKS: { starts: string; fill: Fill; blanks: number }[] = [
   { starts: 'التاريخ: ', fill: (f) => [f.date], blanks: 1 },
   { starts: 'إلى: ', fill: (f) => [f.talosName, f.talosCr], blanks: 2 },
   { starts: 'نحن ', fill: intro, blanks: 6 },
   { starts: 'الاسم: ', fill: (f) => [f.representative], blanks: 1 },
+  { starts: 'رقم الهوية: ', fill: (f) => [f.representativeId], blanks: 1 },
   { starts: 'Date: ', fill: (f) => [f.date], blanks: 1 },
   { starts: 'To: ', fill: (f) => [f.talosName, f.talosCr], blanks: 2 },
   { starts: 'We, ', fill: intro, blanks: 6 },
   { starts: 'Name: ', fill: (f) => [f.representative], blanks: 1 },
+  { starts: 'ID number: ', fill: (f) => [f.representativeId], blanks: 1 },
 ];
 
 const xmlText = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
