@@ -45,6 +45,30 @@ code in the repository to real invoices cleared by ZATCA.
 2. **The seller's details** as registered: `SELLER_NAME`, `SELLER_VAT_NUMBER`,
    `SELLER_CR`, and the national address (`SELLER_BUILDING`, 4 digits,
    `SELLER_STREET`, `SELLER_DISTRICT`, `SELLER_CITY`, `SELLER_POSTAL`, 5 digits).
+   The name on the invoices must be the name on the VAT registration (ZATCA's
+   records), and the address the national address of that registration.
+3. **For the certificate only** (`npm run zatca:onboard`): the registered name
+   in English letters (`SELLER_NAME_EN`), the unit (`SELLER_UNIT`, a branch
+   name, by default "Talos Debt Collection"; for a VAT group, the member's
+   10-digit TIN) and the short national address (`SELLER_SHORT_ADDRESS`, 4
+   letters and 4 digits). Certificates hold English letters only, so the
+   Arabic name cannot go in them.
+
+## Where Talos stands (8 December 2026)
+
+- **Registered for VAT:** Sal sent the VAT registration certificate (8
+  December 2026). It is kept outside the repository; its number goes only into
+  the settings where the API runs (`SELLER_VAT_NUMBER`), never into the code.
+- **To confirm before the first invoice:** the name and commercial
+  registration on the certificate are not the ones on Talos's legal pages and
+  letter (`LEGAL_NAME`). The invoices must carry the name ZATCA has for the VAT
+  number. Either the name on ZATCA's records is updated, or the invoices use
+  the name on the certificate: Sal decides.
+- **Still needed:** the full national address of the registration (building
+  number, street, district, postal code, short address) and the English name.
+- **Checked here:** `npm run zatca:onboard -- --check` makes the key and the
+  certificate request with these settings and shows what ZATCA will read,
+  without sending anything (tested in `api/test/zatca-csr.test.ts`).
 
 ## Connecting to ZATCA (7.8b)
 
@@ -52,6 +76,8 @@ ZATCA's servers cannot be reached from Claude's workspace, so these steps run
 on a developer's machine or where the API is hosted, with the `SELLER_*`
 settings in `api/.env`.
 
+0. **Check the request first** (no network): `npm run zatca:onboard -- --check`.
+   It refuses missing or wrong details in plain words.
 1. **Sandbox** (no OTP needed): `npm run zatca:onboard -- --mode sandbox`. It
    makes a key and a certificate request, gets a compliance certificate, sends
    a standard invoice, a credit note and a debit note through ZATCA's

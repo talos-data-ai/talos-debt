@@ -138,6 +138,10 @@ const schema = z.object({
   SELLER_DISTRICT: z.string().optional(),
   SELLER_CITY: z.string().optional(),
   SELLER_POSTAL: z.string().regex(/^\d{5}$/, 'must have 5 digits').optional().or(z.literal('').transform(() => undefined)),
+  // Only for connecting to ZATCA (npm run zatca:onboard): certificates hold English letters only.
+  SELLER_NAME_EN: z.string().optional(),
+  SELLER_UNIT: z.string().optional(),
+  SELLER_SHORT_ADDRESS: z.string().optional(),
   INVOICE_PREFIX: z.string().regex(/^[A-Z]{2,6}$/).default('TLS'),
 
   // Najiz worker (Phase 5.4, `npm run najiz`).
