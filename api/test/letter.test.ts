@@ -25,6 +25,7 @@ const facts: LetterFacts = {
   companyCr: '4030111222',
   unifiedNumber: '7001234567',
   representative: 'Khalid Al-Harbi',
+  representativeId: '1000000008',
 };
 
 let t: TestApp;
@@ -41,7 +42,7 @@ describe('filling the letter', () => {
     expect(sha(letterTemplate())).toBe(sha(readFileSync(new URL('../../web/src/assets/authorization-letter.docx', import.meta.url))));
   });
 
-  it('fills only the blanks, in Arabic and English, and leaves the ID number and position to write by hand', async () => {
+  it('fills only the blanks, in Arabic and English, with the owner ID number, and leaves the position to write by hand', async () => {
     const before = await text(letterTemplate());
     const after = await text(await fillLetter(letterTemplate(), facts));
     expect(after).toHaveLength(before.length);
@@ -51,24 +52,24 @@ describe('filling the letter', () => {
     });
     const ar = after.find((p) => p.startsWith('نحن '))!;
     expect(ar).toContain(
-      'نحن Sand & Sea Logistics <Demo>، سجل تجاري رقم 4030111222، الرقم الموحد 7001234567، ويمثلها Khalid Al-Harbi، رقم الهوية ....................',
+      'نحن Sand & Sea Logistics <Demo>، سجل تجاري رقم 4030111222، الرقم الموحد 7001234567، ويمثلها Khalid Al-Harbi، رقم الهوية 1000000008، بصفته ....................',
     );
     expect(ar).toMatch(/بصفته \.{20}/);
     const en = after.find((p) => p.startsWith('We, '))!;
     expect(en).toContain(
-      'We, Sand & Sea Logistics <Demo>, commercial registration 4030111222, unified number 7001234567, represented by Khalid Al-Harbi, ID number ....................',
+      'We, Sand & Sea Logistics <Demo>, commercial registration 4030111222, unified number 7001234567, represented by Khalid Al-Harbi, ID number 1000000008, as ....................',
     );
     expect(after.find((p) => p.startsWith('To: '))).toContain('To: Talos Test Establishment, commercial registration 4030000001');
     expect(after.find((p) => p.startsWith('إلى: '))).toContain('إلى: Talos Test Establishment، سجل تجاري رقم 4030000001');
     expect(after.filter((p) => p === 'Date: 06/12/2026' || p === 'التاريخ: 06/12/2026')).toHaveLength(2);
     expect(after.find((p) => p.startsWith('Name: '))).toBe('Name: Khalid Al-Harbi');
-    // The lines by the signature stay blank.
+    expect(after.find((p) => p.startsWith('ID number: '))).toBe('ID number: 1000000008');
+    expect(after.find((p) => p.startsWith('رقم الهوية: '))).toBe('رقم الهوية: 1000000008');
+    // The other lines by the signature stay blank.
     for (const start of [
-      'ID number: ',
       'Position: ',
       'Signature: ',
       'Company stamp: ',
-      'رقم الهوية: ',
       'الصفة: ',
       'التوقيع: ',
       'ختم الشركة: ',
@@ -79,8 +80,10 @@ describe('filling the letter', () => {
   });
 
   it('a detail Talos does not have stays a blank line', async () => {
-    const after = await text(await fillLetter(letterTemplate(), { ...facts, unifiedNumber: null, talosCr: '  ' }));
+    const after = await text(await fillLetter(letterTemplate(), { ...facts, unifiedNumber: null, talosCr: '  ', representativeId: null }));
     expect(after.find((p) => p.startsWith('We, '))).toContain('unified number ....................,');
+    expect(after.find((p) => p.startsWith('We, '))).toContain('ID number ....................,');
+    expect(after.find((p) => p.startsWith('ID number: '))).toMatch(/\.{20,}$/);
     expect(after.find((p) => p.startsWith('To: '))).toContain('commercial registration ....................');
   });
 
@@ -98,7 +101,7 @@ describe('filling the letter', () => {
 });
 
 describe('downloading it', () => {
-  it("the owner gets the company's own details, never the owner's ID number", async () => {
+  it("the owner gets the company's own details with the owner's ID number, and the download is audited without it", async () => {
     await t.admin.query(
       `UPDATE app.clients SET unified_number = '7009876543', owner_id_type = 'national_id', owner_id_number = '1000000008' WHERE id = $1`,
       [CLIENT],
@@ -114,7 +117,16 @@ describe('downloading it', () => {
       `We, ${c.legal_name}, commercial registration ${c.cr_number}, unified number 7009876543, represented by ${c.owner_name}`,
     );
     expect(p.find((x) => x.startsWith('To: '))).toContain('To: مؤسسة تجريبية للاختبار, commercial registration 4030000001');
-    expect(p.join('\n')).not.toContain('1000000008');
+    expect(en).toContain('ID number 1000000008, as ');
+    expect(p.find((x) => x.startsWith('رقم الهوية: '))).toBe('رقم الهوية: 1000000008');
+    const log = (
+      await t.admin.query(
+        `SELECT details::text AS d FROM audit.activity_log WHERE client_id = $1 AND action = 'onboarding.letter_downloaded' ORDER BY id DESC LIMIT 1`,
+        [CLIENT],
+      )
+    ).rows[0];
+    expect(log.d).toContain('"id_filled": true');
+    expect(log.d).not.toContain('1000000008');
   });
 
   it('only owners and admins download it; another company gets its own details', async () => {

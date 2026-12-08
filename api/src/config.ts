@@ -77,11 +77,12 @@ const schema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
-  // Reply to a debtor's message outside the client's working hours?
-  // Reminders always respect working hours. Default: no, the reply waits for staff.
+  // Reply to a person's message outside the client's working hours? Yes (Sal, 6 December 2026):
+  // someone who writes gets an answer at any hour. Reminders always respect working hours.
+  // 'false' holds the reply until working hours start (1.11).
   AGENT_REPLY_OUTSIDE_HOURS: z
     .enum(['true', 'false'])
-    .default('false')
+    .default('true')
     .transform((v) => v === 'true'),
 
   // Scheduler (Phase 2, `npm run scheduler`).
@@ -137,6 +138,10 @@ const schema = z.object({
   SELLER_DISTRICT: z.string().optional(),
   SELLER_CITY: z.string().optional(),
   SELLER_POSTAL: z.string().regex(/^\d{5}$/, 'must have 5 digits').optional().or(z.literal('').transform(() => undefined)),
+  // Only for connecting to ZATCA (npm run zatca:onboard): certificates hold English letters only.
+  SELLER_NAME_EN: z.string().optional(),
+  SELLER_UNIT: z.string().optional(),
+  SELLER_SHORT_ADDRESS: z.string().optional(),
   INVOICE_PREFIX: z.string().regex(/^[A-Z]{2,6}$/).default('TLS'),
 
   // Najiz worker (Phase 5.4, `npm run najiz`).

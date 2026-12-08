@@ -111,6 +111,8 @@ beforeAll(async () => {
     WHATSAPP_DEV_REDIRECT_TO: MY_PHONE,
     WHATSAPP_PHONE_NUMBER_ID: '1234567890',
     WHATSAPP_APP_SECRET: SECRET,
+    // Holding replies is the choice when a company turns off answering at any hour.
+    AGENT_REPLY_OUTSIDE_HOURS: 'false',
   });
   app = buildApp(config, pool, { whatsapp: sender, llm, now: () => clock, workerPool: worker, processWebhooksInline: true });
   await app.ready();
