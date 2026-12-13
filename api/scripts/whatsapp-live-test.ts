@@ -121,7 +121,8 @@ try {
   stop(`the development database does not answer (${(e as Error).message}). Run docker compose up -d and ./scripts/db-reset.sh first.`);
 }
 const storage = await createStorage(config);
-const app = buildApp({ ...config, HOST: '127.0.0.1' }, pool, { workerPool, storage });
+// Only warnings and errors from the server, so the conversation stays easy to read.
+const app = buildApp({ ...config, HOST: '127.0.0.1', LOG_LEVEL: 'warn' }, pool, { workerPool, storage });
 await app.listen({ port: config.PORT, host: '127.0.0.1' });
 say(`   Talos is running on http://localhost:${config.PORT}.`);
 
