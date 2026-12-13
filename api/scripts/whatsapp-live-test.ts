@@ -142,17 +142,22 @@ const fail = async (why: string) => {
 
 // ------------------------------------------------------------------ 3. the public address
 step(3, 'Opening a public address (Cloudflare quick tunnel; the first time it downloads cloudflared)');
+// Wait for both the address and a live connection to Cloudflare.
 const publicUrl = await new Promise<string | null>((resolve) => {
   tunnel = spawn('npx', ['--yes', 'cloudflared@0.9.0', 'tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${config.PORT}`], {
     shell: process.platform === 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const timer = setTimeout(() => resolve(null), 120_000);
+  let url: string | null = null;
+  let connected = false;
+  const timer = setTimeout(() => resolve(connected ? url : null), 120_000);
   const look = (chunk: Buffer) => {
-    const m = /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(chunk.toString());
-    if (m) {
+    const text = chunk.toString();
+    url ??= /https:\/\/[a-z0-9-]+\.trycloudflare\.com/.exec(text)?.[0] ?? null;
+    connected ||= /Registered tunnel connection/i.test(text);
+    if (url && connected) {
       clearTimeout(timer);
-      resolve(m[0]);
+      resolve(url);
     }
   };
   tunnel.stdout?.on('data', look);
@@ -160,33 +165,43 @@ const publicUrl = await new Promise<string | null>((resolve) => {
   tunnel.on('exit', () => resolve(null));
 });
 if (!publicUrl) await fail('the tunnel did not start. Check the internet connection and try again.');
-// The new address takes a few seconds to work everywhere.
-let reachable = false;
-for (let i = 0; i < 30 && !reachable; i++) {
-  reachable = await fetch(`${publicUrl}/health`, { signal: AbortSignal.timeout(5_000) })
+say(`   Public address: ${publicUrl}`);
+// A brand-new address can take a few minutes to be found from this computer (Windows remembers
+// for a while that the name did not exist a moment ago). Meta finds it sooner, so this check
+// only informs; Meta's own check in step 4 is the one that counts.
+let seenHere = false;
+for (let i = 0; i < 5 && !seenHere; i++) {
+  seenHere = await fetch(`${publicUrl}/health`, { signal: AbortSignal.timeout(5_000) })
     .then((r) => r.ok)
     .catch(() => false);
-  if (!reachable) await new Promise((r) => setTimeout(r, 2_000));
+  if (!seenHere) await new Promise((r) => setTimeout(r, 2_000));
 }
-if (!reachable) await fail(`${publicUrl} does not answer yet. Try again in a minute.`);
-say(`   Public address: ${publicUrl}`);
+say(seenHere ? '   It answers.' : '   This computer cannot open it yet (normal for a few minutes on Windows); asking Meta to check it.');
 
 // ------------------------------------------------------------------ 4. Meta's webhook
 step(4, "Pointing the Meta app's WhatsApp webhook at Talos");
 const callback = `${publicUrl}/webhooks/whatsapp`;
-const sub = await meta(`/${config.META_APP_ID}/subscriptions`, {
-  token: appToken,
-  method: 'POST',
-  headers: { 'content-type': 'application/x-www-form-urlencoded' },
-  body: new URLSearchParams({
-    object: 'whatsapp_business_account',
-    callback_url: callback,
-    verify_token: config.WHATSAPP_VERIFY_TOKEN!,
-    fields: 'messages',
-    include_values: 'true',
-  }).toString(),
-});
-if (!sub.ok) await fail(`Meta did not accept the webhook: ${sub.data.error?.message ?? 'no reason given'}. Check META_APP_ID, WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN.`);
+// Meta checks the address at once; a new address may need a little time, so try for about 2 minutes.
+let sub: Awaited<ReturnType<typeof meta>> = { ok: false, data: {} };
+for (let i = 0; i < 12; i++) {
+  sub = await meta(`/${config.META_APP_ID}/subscriptions`, {
+    token: appToken,
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      object: 'whatsapp_business_account',
+      callback_url: callback,
+      verify_token: config.WHATSAPP_VERIFY_TOKEN!,
+      fields: 'messages',
+      include_values: 'true',
+    }).toString(),
+  });
+  const why = sub.data.error?.message ?? '';
+  if (sub.ok || !/callback|verif|url|reach|respon/i.test(why)) break;
+  if (i === 0) say('   Meta cannot reach the new address yet; trying again every 10 seconds...');
+  await new Promise((r) => setTimeout(r, 10_000));
+}
+if (!sub.ok) await fail(`Meta did not accept the webhook: ${sub.data.error?.message ?? 'no reason given'}. Check META_APP_ID, WHATSAPP_APP_SECRET and WHATSAPP_VERIFY_TOKEN, or run this again.`);
 say(`   Meta checked ${callback} and will send replies there.`);
 
 // The WhatsApp account must also send its events to this app (usually already true for the test number).
