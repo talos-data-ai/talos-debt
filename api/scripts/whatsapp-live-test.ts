@@ -72,6 +72,7 @@ async function meta(path: string, init: RequestInit & { token: string }) {
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown> & { error?: { message?: string; code?: number } };
   return { ok: res.ok, data };
 }
+
 const appToken = `${config.META_APP_ID}|${config.WHATSAPP_APP_SECRET}`;
 
 const number = await meta(`/${config.WHATSAPP_PHONE_NUMBER_ID}?fields=display_phone_number,verified_name`, { token: config.WHATSAPP_TOKEN! });
@@ -84,6 +85,21 @@ if (!number.ok) {
   );
 }
 say(`   Meta: OK, sending from ${String(number.data.display_phone_number)} (${String(number.data.verified_name)}).`);
+// The token must belong to META_APP_ID, and WHATSAPP_APP_SECRET must be that app's secret
+// (Talos checks every incoming message with it). Say exactly which one is wrong.
+const own = await meta(`/debug_token?input_token=${encodeURIComponent(config.WHATSAPP_TOKEN!)}`, { token: config.WHATSAPP_TOKEN! });
+const tokenApp = (own.data.data as { app_id?: string } | undefined)?.app_id;
+if (tokenApp && tokenApp !== config.META_APP_ID) {
+  stop(`META_APP_ID is ${config.META_APP_ID}, but WHATSAPP_TOKEN belongs to app ${tokenApp}. Copy the App ID of that app (App settings, Basic).`);
+}
+const metaApp = await meta(`/${config.META_APP_ID}?fields=name`, { token: appToken });
+if (!metaApp.ok) {
+  stop(
+    `Meta refused META_APP_ID with WHATSAPP_APP_SECRET (${metaApp.data.error?.message ?? 'no reason given'}). ` +
+      'Copy both again from App settings, Basic, of the same app: no spaces or quotes; if the secret was reset, use the new one.',
+  );
+}
+say(`   App: ${String(metaApp.data.name)}, and its secret matches.`);
 
 // ------------------------------------------------------------------ 2. the API
 step(2, 'Starting Talos on this computer');
