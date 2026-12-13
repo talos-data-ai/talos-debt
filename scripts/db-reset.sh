@@ -31,6 +31,27 @@ if [[ "$ADMIN_URL" == *"?"* ]]; then
   DB_URL="${ADMIN_URL%%\?*}"; DB_URL="${DB_URL%/*}/${DB_NAME}?${ADMIN_URL#*\?}"
 fi
 
+# psql is not always installed on the computer (for example on Windows with only Docker
+# Desktop). Then use the psql inside the talos-db container: files go in on standard input,
+# and the two development passwords are passed through.
+if ! command -v psql >/dev/null 2>&1; then
+  if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx talos-db; then
+    echo "psql is not installed here: using the one inside the talos-db container."
+    psql() {
+      local args=() file=""
+      while [[ $# -gt 0 ]]; do
+        if [[ "$1" == "-f" ]]; then file="$2"; args+=("-f" "-"); shift 2; else args+=("$1"); shift; fi
+      done
+      local run=(docker exec -i -e "TALOS_API_PASSWORD=${TALOS_API_PASSWORD:-}" -e "TALOS_JOBS_PASSWORD=${TALOS_JOBS_PASSWORD:-}" talos-db psql "${args[@]}")
+      if [[ -n "$file" ]]; then MSYS_NO_PATHCONV=1 "${run[@]}" < "$file"; else MSYS_NO_PATHCONV=1 "${run[@]}" < /dev/null; fi
+    }
+  else
+    echo "psql is not installed, and the talos-db container is not running." >&2
+    echo "Start Docker Desktop, run 'docker compose up -d' in the project folder, then run this again." >&2
+    exit 1
+  fi
+fi
+
 echo "Resetting database '$DB_NAME'..."
 psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -q -c "DROP DATABASE IF EXISTS \"$DB_NAME\" WITH (FORCE)"
 psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -q -c "CREATE DATABASE \"$DB_NAME\""
