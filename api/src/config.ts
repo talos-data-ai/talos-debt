@@ -73,7 +73,8 @@ const schema = z.object({
   // AI model for the WhatsApp agent.
   AI_PROVIDER: z.enum(['gemini', 'none']).default('none'),
   AI_API_KEY: z.string().optional(),
-  AI_MODEL: z.string().default('gemini-2.5-flash'),
+  // Gemini 2.5 Flash is closed to new users (December 2026); Google names 3.5 Flash-Lite as its replacement.
+  AI_MODEL: z.string().default('gemini-3.5-flash-lite'),
   // The embedding model for searching the client's own documents (1.14); 1536 numbers per piece.
   AI_EMBED_MODEL: z.string().default('gemini-embedding-001'),
   // Free tiers may use what we send to improve the provider's models.
