@@ -276,6 +276,14 @@ describe('Gemini client', () => {
     expect(body.systemInstruction.parts[0].text).toBe('S');
     expect(body.generationConfig.responseMimeType).toBe('application/json');
     expect(res).toEqual({ text: '{"intent":"greeting","reply":"Hi"}', model: 'gemini-2.5-flash', inputTokens: 321, outputTokens: 12, costUsd: '0' });
+    expect(body.generationConfig.temperature).toBe(0.2);
+
+    // Gemini 3 and later refuse sampling settings, so none is sent; the default model is one of them.
+    await new GeminiClient('KEY', 'gemini-3.5-flash-lite', true, fakeFetch).generateJson({ system: 'S', user: 'U' });
+    expect(call!.url).toContain('/models/gemini-3.5-flash-lite:generateContent');
+    const body3 = JSON.parse(call!.init.body as string);
+    expect(body3.generationConfig).toEqual({ responseMimeType: 'application/json', maxOutputTokens: 4096 });
+    expect(loadConfig({ NODE_ENV: 'development', DATABASE_URL: 'postgres://x/y' }).AI_MODEL).toBe('gemini-3.5-flash-lite');
   });
 });
 

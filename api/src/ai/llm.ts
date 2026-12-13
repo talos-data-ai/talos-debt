@@ -99,7 +99,13 @@ export class GeminiClient implements LlmClient {
               ],
             },
           ],
-          generationConfig: { responseMimeType: 'application/json', temperature: 0.2, maxOutputTokens: 1024 },
+          generationConfig: {
+            responseMimeType: 'application/json',
+            // Gemini 3 and later refuse sampling settings (temperature and the like); older models keep them.
+            ...(/^gemini-[12]\./.test(this.model) ? { temperature: 0.2 } : {}),
+            // Room for the model's own thinking as well as the short JSON answer.
+            maxOutputTokens: 4096,
+          },
         }),
         signal: AbortSignal.timeout(req.files?.length ? 60_000 : 30_000),
       });
