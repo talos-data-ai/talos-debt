@@ -14,7 +14,8 @@
     "najiz:start": "node dist/src/najiz/main.js",
     "moyasar:sandbox": "tsx scripts/moyasar-sandbox.ts",
     "zatca:onboard": "tsx scripts/zatca-onboard.ts",
-    "plan:custom": "tsx scripts/plan-custom.ts"
+    "plan:custom": "tsx scripts/plan-custom.ts",
+    "mail:test": "tsx scripts/mail-test.ts"
   },
   "private": "true",
   "type": "module",
