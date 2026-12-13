@@ -88,7 +88,16 @@ say(`   Meta: OK, sending from ${String(number.data.display_phone_number)} (${St
 // The token must belong to META_APP_ID, and WHATSAPP_APP_SECRET must be that app's secret
 // (Talos checks every incoming message with it). Say exactly which one is wrong.
 const own = await meta(`/debug_token?input_token=${encodeURIComponent(config.WHATSAPP_TOKEN!)}`, { token: config.WHATSAPP_TOKEN! });
-const tokenApp = (own.data.data as { app_id?: string } | undefined)?.app_id;
+const tokenInfo = own.data.data as { app_id?: string; scopes?: string[] } | undefined;
+const tokenApp = tokenInfo?.app_id;
+const scopesGiven = tokenInfo?.scopes ?? [];
+const scopesMissing = ['whatsapp_business_messaging', 'whatsapp_business_management'].filter((p) => !scopesGiven.includes(p));
+if (tokenInfo?.scopes && scopesMissing.length) {
+  stop(
+    `WHATSAPP_TOKEN is missing the permission ${scopesMissing.join(' and ')}, so Meta will refuse to send (error 131005). ` +
+      'Make a new token in Meta, WhatsApp, API Setup ("Generate access token"), and allow everything it asks for.',
+  );
+}
 if (tokenApp && tokenApp !== config.META_APP_ID) {
   stop(`META_APP_ID is ${config.META_APP_ID}, but WHATSAPP_TOKEN belongs to app ${tokenApp}. Copy the App ID of that app (App settings, Basic).`);
 }
