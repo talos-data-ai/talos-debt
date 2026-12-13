@@ -36,7 +36,9 @@ So nothing changes in DNS. What is left is in Microsoft 365:
 1. On a Windows computer, open PowerShell and run
    `powershell -ExecutionPolicy Bypass -File .\api\scripts\m365-mail-setup.ps1`.
    Sign in with the Microsoft 365 admin account when the windows open (twice:
-   Entra, then Exchange).
+   Entra, then Exchange). If an earlier run stopped half way, run it again
+   with `-RemoveOldSecrets` at the end: it removes the secret that run made,
+   which nothing uses.
 2. The script makes the app "Talos Debt mail" (with no permission in Entra
    itself), the shared mailbox `no-reply@talosksa.com` (free, no licence), lets
    the app send as that mailbox only, turns on DKIM signing, and prints the
