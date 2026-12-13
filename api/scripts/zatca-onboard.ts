@@ -6,6 +6,7 @@
  *   npm run zatca:onboard -- --mode sandbox
  *   npm run zatca:onboard -- --mode simulation --otp 123456
  *   npm run zatca:onboard -- --mode core --otp 123456
+ *   npm run zatca:onboard -- --check     (no network: makes the request and shows what ZATCA will read)
  *
  * The OTP comes from the Fatoora portal (fatoora.zatca.gov.sa, "Onboard new
  * solution unit"); it lasts one hour. The sandbox needs none.
@@ -27,6 +28,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from '
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { ZATCA_URLS } from '../src/billing/zatca/client.js';
+import { csrConfig, type CsrMode } from '../src/billing/zatca/csr.js';
 import { documentXml, FIRST_PIH, invoiceHash, withDeclaration, type Party, type TaxDocument } from '../src/billing/zatca/xml.js';
 
 type Mode = keyof typeof ZATCA_URLS;
@@ -36,8 +38,10 @@ const arg = (name: string) => {
 };
 const mode = (arg('mode') ?? 'sandbox') as Mode;
 if (!(mode in ZATCA_URLS)) throw new Error('--mode must be sandbox, simulation or core');
+// --check: make the key and the request, show what ZATCA will read, and stop before any network call.
+const checkOnly = process.argv.includes('--check');
 // ZATCA's sandbox takes a fixed OTP; the others need the one from the Fatoora portal.
-const otp = arg('otp') ?? (mode === 'sandbox' ? '123345' : undefined);
+const otp = arg('otp') ?? (mode === 'sandbox' || checkOnly ? '123345' : undefined);
 if (!otp || !/^\d{6}$/.test(otp)) throw new Error('--otp with the 6 digits from the Fatoora portal is required');
 const base = (process.env.ZATCA_API_URL ?? ZATCA_URLS[mode]).replace(/\/+$/, '');
 
@@ -50,51 +54,35 @@ const seller: Party = {
   name: env('SELLER_NAME'), vat: env('SELLER_VAT_NUMBER'), crn: env('SELLER_CR'), building: env('SELLER_BUILDING'),
   street: env('SELLER_STREET'), district: env('SELLER_DISTRICT'), city: env('SELLER_CITY'), postal: env('SELLER_POSTAL'),
 };
-if (!/^3\d{13}3$/.test(seller.vat!)) throw new Error('SELLER_VAT_NUMBER must have 15 digits and start and end with 3');
 
 const out = arg('out') ?? mkdtempSync(path.join(tmpdir(), 'zatca-'));
 mkdirSync(out, { recursive: true });
 chmodSync(out, 0o700);
 
 // ------------------------------------------------------------------ 1. key and certificate request
-const template = { sandbox: 'TSTZATCA-Code-Signing', simulation: 'PREZATCA-Code-Signing', core: 'ZATCA-Code-Signing' }[mode];
 const unit = randomUUID();
-const ascii = (s: string) => s.replace(/[^\x20-\x7e]/g, '').trim() || 'Talos';
-const cnf = `oid_section = OIDs
-[OIDs]
-certificateTemplateName = 1.3.6.1.4.1.311.20.2
-
-[req]
-default_md = sha256
-prompt = no
-utf8 = yes
-distinguished_name = dn
-req_extensions = req_ext
-
-[dn]
-C = SA
-OU = ${ascii(seller.name)}
-O = ${ascii(seller.name)}
-CN = Talos-Debt-${unit.slice(0, 8)}
-
-[req_ext]
-certificateTemplateName = ASN1:PRINTABLESTRING:${template}
-subjectAltName = dirName:alt_names
-
-[alt_names]
-SN = 1-Talos|2-Debt|3-${unit}
-UID = ${seller.vat}
-title = 1000
-registeredAddress = ${ascii(`${seller.building} ${seller.street} ${seller.city}`)}
-businessCategory = Software services
-`;
+const cnf = csrConfig({
+  mode: mode as CsrMode,
+  vat: seller.vat!,
+  nameEn: process.env.SELLER_NAME_EN ?? '',
+  unit: process.env.SELLER_UNIT?.trim() || 'Talos Debt Collection',
+  shortAddress: process.env.SELLER_SHORT_ADDRESS ?? '',
+  unitId: unit,
+});
 writeFileSync(path.join(out, 'csr.cnf'), cnf);
 const key = path.join(out, 'private-key.pem');
 execFileSync('openssl', ['ecparam', '-name', 'secp256k1', '-genkey', '-noout', '-out', key]);
 chmodSync(key, 0o600);
 execFileSync('openssl', ['req', '-new', '-sha256', '-key', key, '-config', path.join(out, 'csr.cnf'), '-out', path.join(out, 'request.csr')]);
 const csr = Buffer.from(readFileSync(path.join(out, 'request.csr'))).toString('base64');
-console.log(`1. Key and certificate request made in ${out} (unit ${unit}, template ${template}).`);
+console.log(`1. Key and certificate request made in ${out} (unit ${unit}, ${mode}).`);
+if (checkOnly) {
+  console.log('\nWhat ZATCA will read from the request:\n');
+  console.log(execFileSync('openssl', ['req', '-in', path.join(out, 'request.csr'), '-noout', '-subject', '-text'], { encoding: 'utf8' })
+    .split('\n').filter((l) => /Subject:|DirName|Signature Algorithm|ASN1 OID|Requested Extensions|1\.3\.6\.1\.4\.1\.311/.test(l) || l.includes('ZATCA')).join('\n'));
+  console.log(`\nNothing was sent. Delete ${out} (it holds a test key).`);
+  process.exit(0);
+}
 
 // ------------------------------------------------------------------ helpers
 async function call(p: string, body: object, headers: Record<string, string>) {
