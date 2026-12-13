@@ -97,3 +97,22 @@ describe('email through Microsoft 365 (Graph)', () => {
     );
   });
 });
+
+describe('settings left empty in .env', () => {
+  it('count as not set: defaults apply and no format is checked', () => {
+    const c = loadConfig({
+      NODE_ENV: 'development',
+      DATABASE_URL: 'postgres://x/y',
+      META_CONFIG_ID: '',
+      CONTACT_INBOX: '',
+      MOYASAR_WEBHOOK_SECRET: '   ',
+      MAIL_FROM: '',
+    });
+    expect(c.META_CONFIG_ID).toBeUndefined();
+    expect(c.CONTACT_INBOX).toBeUndefined();
+    expect(c.MOYASAR_WEBHOOK_SECRET).toBeUndefined();
+    expect(c.MAIL_FROM).toBe('Talos <no-reply@talosksa.com>');
+    // A wrong value that is not empty is still refused.
+    expect(() => loadConfig({ NODE_ENV: 'development', DATABASE_URL: 'postgres://x/y', META_CONFIG_ID: 'abc' })).toThrow(/META_CONFIG_ID: must be digits/);
+  });
+});
