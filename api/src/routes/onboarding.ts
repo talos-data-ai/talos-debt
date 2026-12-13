@@ -306,13 +306,20 @@ export function onboardingRoutes(app: FastifyInstance, deps: { pool: pg.Pool; st
   // The authorization letter with the company's details filled in (7.5c), for the owner and admins.
   // The owner's ID number and the position are never filled: they are written by hand.
   app.get('/api/onboarding/authorization-letter', admins, async (req, reply) => {
-    const c = await withTenant(pool, tenantOf(req.user!), async (db) =>
-      (
-        await db.query<{ legal_name: string; cr_number: string | null; unified_number: string | null; owner_name: string | null }>(
-          `SELECT legal_name, cr_number, unified_number, owner_name FROM app.clients WHERE id = app.current_client_id()`,
-        )
-      ).rows[0]!,
-    );
+    const c = await withTenant(pool, tenantOf(req.user!), async (db) => {
+      const row = (
+        await db.query<{
+          legal_name: string;
+          cr_number: string | null;
+          unified_number: string | null;
+          owner_name: string | null;
+          owner_id_number: string | null;
+        }>(`SELECT legal_name, cr_number, unified_number, owner_name, owner_id_number FROM app.clients WHERE id = app.current_client_id()`)
+      ).rows[0]!;
+      // The letter carries the owner's full ID number: write down who took it (never the number).
+      await audit(db, 'onboarding.letter_downloaded', { id_filled: !!row.owner_id_number });
+      return row;
+    });
     const letter = await fillLetter(letterTemplate(), {
       date: riyadhDate((deps.now ?? (() => new Date()))()),
       talosName: config.LEGAL_NAME ?? config.SELLER_NAME ?? null,
@@ -321,6 +328,7 @@ export function onboardingRoutes(app: FastifyInstance, deps: { pool: pg.Pool; st
       companyCr: c.cr_number,
       unifiedNumber: c.unified_number,
       representative: c.owner_name,
+      representativeId: c.owner_id_number,
     });
     return reply
       .header('content-type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')

@@ -59,8 +59,9 @@ let worker: pg.Pool;
 const apps: FastifyInstance[] = [];
 let seq = 0;
 
-async function makeApp(llm: LlmClient, sender: FakeSender, now = SUNDAY_10AM) {
+async function makeApp(llm: LlmClient, sender: FakeSender, now = SUNDAY_10AM, env: Record<string, string> = {}) {
   const config = loadConfig({
+    ...env,
     NODE_ENV: 'test',
     DATABASE_URL: API_URL,
     AUTH_MODE: 'dev',
@@ -475,11 +476,22 @@ describe('conversations', () => {
     expect(run.output.problem).toMatch(/^ai_error/);
   });
 
-  it('holds the reply for staff outside working hours', async () => {
+  it('answers at any hour: a message at night gets its reply at once (Sal, 6 December 2026)', async () => {
+    const llm = new FakeLlm();
+    llm.next = decision({ reply: 'Thank you, we will look at it.' });
+    const sender = new FakeSender();
+    const app = await makeApp(llm, sender, SUNDAY_930PM);
+    await post(app, messagePayload(SURESH_PHONE, 'Hello, is anyone there?'));
+    expect(sender.texts).toHaveLength(1);
+    expect(sender.texts[0]!.text).toBe('Thank you, we will look at it.');
+    expect((await lastRun(SURESH_PHONE)).output.sent_now).toBe(true);
+  });
+
+  it('with AGENT_REPLY_OUTSIDE_HOURS=false, holds the reply for staff outside working hours', async () => {
     const llm = new FakeLlm();
     llm.next = decision({ reply: 'Thank you.' });
     const sender = new FakeSender();
-    const app = await makeApp(llm, sender, SUNDAY_930PM);
+    const app = await makeApp(llm, sender, SUNDAY_930PM, { AGENT_REPLY_OUTSIDE_HOURS: 'false' });
     await post(app, messagePayload(SURESH_PHONE, 'Hello?'));
     expect(sender.texts).toHaveLength(0);
     const note = await admin.query(`SELECT title FROM app.notifications ORDER BY created_at DESC LIMIT 1`);

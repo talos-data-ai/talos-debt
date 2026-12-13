@@ -77,11 +77,12 @@ const schema = z.object({
     .enum(['true', 'false'])
     .default('true')
     .transform((v) => v === 'true'),
-  // Reply to a debtor's message outside the client's working hours?
-  // Reminders always respect working hours. Default: no, the reply waits for staff.
+  // Reply to a person's message outside the client's working hours? Yes (Sal, 6 December 2026):
+  // someone who writes gets an answer at any hour. Reminders always respect working hours.
+  // 'false' holds the reply until working hours start (1.11).
   AGENT_REPLY_OUTSIDE_HOURS: z
     .enum(['true', 'false'])
-    .default('false')
+    .default('true')
     .transform((v) => v === 'true'),
 
   // Scheduler (Phase 2, `npm run scheduler`).
