@@ -190,6 +190,23 @@ To try it in development:
 3. Send a reminder (above), then reply from your phone. In development, messages from
    `WHATSAPP_DEV_REDIRECT_TO` are treated as coming from the last debtor you messaged.
 
+### The first real WhatsApp test, in one command (step 1.9)
+
+`npm run whatsapp:live` (in `api`, with the development database from `./scripts/db-reset.sh`) does the
+whole test on your computer: it checks the settings and Meta's token, starts Talos, opens a public
+address (a Cloudflare quick tunnel, no account; downloaded the first time), points the Meta app's
+WhatsApp webhook at it, opens the sample company's working hours for the test, sends a real reminder
+for the sample debtor Rahim (DBT-2026-0003) to your phone, and then shows every message you write
+back, the assistant's answer and what it understood, until you press Ctrl+C. The working hours are put
+back at the end.
+
+It needs, in `api/.env`: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`,
+`WHATSAPP_VERIFY_TOKEN` (any word), `WHATSAPP_DEV_REDIRECT_TO` (your phone, added as a recipient in
+Meta), `WHATSAPP_DEV_TEMPLATE=hello_world:en_US`, `META_APP_ID`, `WORKER_DATABASE_URL`,
+`AI_PROVIDER=gemini`, `AI_API_KEY` and `AI_FREE_TIER=true` (the data is fake). Another debt:
+`npm run whatsapp:live -- --debt <id>`. Run `./scripts/db-reset.sh` again for a fresh start (a test
+can leave the debt promised or disputed).
+
 ### Scheduler (automatic reminders)
 
 The scheduler is a separate process. It plans and sends reminders, checks promises to

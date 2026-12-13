@@ -332,7 +332,7 @@ Run these in order, as the admin account the provider gives you (it does not nee
 - [x] ~~1.6 Act on replies: promise to pay with a follow-up check, dispute (stops reminders), wrong number, opt-out, receipt alert (S)~~ (`api/src/agent/inbound.ts`)
 - [x] ~~1.7 Log every AI call in `ai.agent_runs` (S)~~
 - [x] ~~1.8 Tests with a fake AI and a fake WhatsApp sender, fresh database per test file (S)~~ (`api/test/`)
-- [ ] 1.9 First real end-to-end test: Gemini key, public tunnel, webhook set in Meta, reminder to Sal's phone and a reply back (S)
+- [ ] 1.9 First real end-to-end test: Gemini key, public tunnel, webhook set in Meta, reminder to Sal's phone and a reply back (S). One command does it all: `npm run whatsapp:live` (`api/scripts/whatsapp-live-test.ts`, README), checked here with a stand-in Meta and Gemini; left: Sal runs it with the real ones
 - [x] ~~1.10 The real templates in Arabic and English, for Meta's approval: first reminder, follow-up, last reminder, payment received, and the Nafath number to owners (5.4). They are submitted to each client company's own WhatsApp account automatically when it connects (1.16) (S, migration 0014 for K to review)~~ (`db/migrations/0014_default_templates.sql`; two English texts fixed for Meta's rules in 0015)
 - [ ] 1.10b Urdu, Bengali and Hindi templates, checked by a native speaker of each, as a new migration (S). Written (migration 0021, `docs/template-review.md`); left: the native speakers' check, then add each language to `WHATSAPP_TEMPLATE_LANGUAGES`
 - [ ] 1.10c Send the Nafath number to the owner on WhatsApp from Talos's own number (template `talos_nafath_number`, once Meta approves it and Talos's number exists, 6.6) (S)
