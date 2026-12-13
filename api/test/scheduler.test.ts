@@ -514,7 +514,9 @@ describe('promise checks (2.3)', () => {
   // Fahad promised the full amount; the seed promise is due two days after the real date.
   const afterPromise = async () => {
     const p = (await q<{ d: string }>(`SELECT promised_date::text AS d FROM app.promises WHERE debt_id = $1`, [FAHAD_DEBT]))[0]!;
-    clock = riyadh(addDays(p.d, 7), '10:00');
+    // p.d is a real date from the seed: build the time directly, not with riyadh(), which moves
+    // the written week forward and would move this date a second time.
+    clock = new Date(`${addDays(p.d, 7)}T10:00:00+03:00`);
     while (![0, 1, 2, 3, 4].includes(clock.getUTCDay())) clock = new Date(clock.getTime() + 86_400_000);
     return p.d;
   };

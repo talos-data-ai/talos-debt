@@ -261,7 +261,7 @@ describe('the database protects the login data', () => {
     const prod = { NODE_ENV: 'production', DATABASE_URL: API_URL, STORAGE_DRIVER: 'gcs', GCS_BUCKET: 'b', AUTH_MODE: 'session' };
     expect(() => loadConfig({ ...prod, AUTH_MODE: 'dev', APP_URL: 'https://app.talosksa.com', MAIL_DRIVER: 'smtp', SMTP_URL: 'smtps://x' })).toThrow(/AUTH_MODE=dev/);
     expect(() => loadConfig({ ...prod, APP_URL: 'http://app.talosksa.com', MAIL_DRIVER: 'smtp', SMTP_URL: 'smtps://x' })).toThrow(/https/);
-    expect(() => loadConfig({ ...prod, APP_URL: 'https://app.talosksa.com' })).toThrow(/MAIL_DRIVER=smtp/);
+    expect(() => loadConfig({ ...prod, APP_URL: 'https://app.talosksa.com' })).toThrow(/MAIL_DRIVER=microsoft365 or smtp/);
     expect(() => loadConfig({ ...prod, APP_URL: 'https://app.talosksa.com', MAIL_DRIVER: 'smtp', SMTP_URL: 'smtps://u:p@h:465' })).not.toThrow();
   });
 });

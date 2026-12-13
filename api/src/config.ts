@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import { z } from 'zod';
+import { fromParts } from './login/mailer.js';
 
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -19,8 +20,12 @@ const schema = z.object({
   LOGIN_LOCK_AFTER: z.coerce.number().int().min(3).max(50).default(8),
   LOGIN_LOCK_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(15),
   // Emails (password reset, invitations). 'log' writes them to api/.data/mail (development only).
-  MAIL_DRIVER: z.enum(['log', 'smtp']).default('log'),
+  MAIL_DRIVER: z.enum(['log', 'smtp', 'microsoft365']).default('log'),
   SMTP_URL: z.string().optional(), // smtps://user:password@host:465
+  // microsoft365: talosksa.com's own email through Microsoft Graph, as an app (docs/email.md).
+  MS_TENANT_ID: z.string().optional(),
+  MS_CLIENT_ID: z.string().optional(),
+  MS_CLIENT_SECRET: z.string().optional(),
   MAIL_FROM: z.string().default('Talos <no-reply@talosksa.com>'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
@@ -189,8 +194,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (config.NODE_ENV === 'production' && !config.APP_URL.startsWith('https://')) {
     throw new Error('APP_URL must be https in production (login cookies and email links depend on it).');
   }
-  if (config.NODE_ENV === 'production' && config.MAIL_DRIVER !== 'smtp') {
-    throw new Error('MAIL_DRIVER=smtp is required in production, so password reset emails really go out.');
+  if (config.NODE_ENV === 'production' && config.MAIL_DRIVER === 'log') {
+    throw new Error('MAIL_DRIVER=microsoft365 or smtp is required in production, so password reset emails really go out.');
+  }
+  if (config.MAIL_DRIVER === 'microsoft365') {
+    const missing = (['MS_TENANT_ID', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET'] as const).filter((k) => !config[k]?.trim());
+    if (missing.length) throw new Error(`MAIL_DRIVER=microsoft365 needs ${missing.join(', ')} (docs/email.md).`);
+    if (!/^[^<>\s]+@[^<>\s]+$/.test(fromParts(config.MAIL_FROM).address)) {
+      throw new Error('MAIL_FROM must hold the address Talos sends from, like Talos <no-reply@talosksa.com>.');
+    }
   }
   if (config.MAIL_DRIVER === 'smtp' && !config.SMTP_URL) {
     throw new Error('SMTP_URL is required when MAIL_DRIVER=smtp.');
