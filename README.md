@@ -180,9 +180,9 @@ When a debtor writes back, Meta calls `POST /webhooks/whatsapp`. The server:
 To try it in development:
 
 1. In `api/.env`, set `WORKER_DATABASE_URL`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`,
-   `AI_PROVIDER=gemini` and `AI_API_KEY` (a free key from Google AI Studio). The free tier is for
-   fake data only: Google may use free-tier prompts to improve its models, so the server refuses it
-   in production.
+   `AI_PROVIDER=openai` and `AI_API_KEY` (from platform.openai.com; the account needs a little credit).
+   `AI_PROVIDER=gemini` works too, with a free key from Google AI Studio. A free tier is for fake
+   data only (the provider may use it to improve its models), so production needs `AI_FREE_TIER=false`.
 2. Make the server reachable from the internet (for example `npx localtunnel --port 3000` or a
    Replit deployment), then in Meta, WhatsApp, Configuration, set the callback URL to
    `https://<your address>/webhooks/whatsapp`, the verify token to `WHATSAPP_VERIFY_TOKEN`, and
@@ -203,7 +203,7 @@ back at the end.
 It needs, in `api/.env`: `WHATSAPP_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`,
 `WHATSAPP_VERIFY_TOKEN` (any word), `WHATSAPP_DEV_REDIRECT_TO` (your phone, added as a recipient in
 Meta), `WHATSAPP_DEV_TEMPLATE=hello_world:en_US`, `META_APP_ID`, `WORKER_DATABASE_URL`,
-`AI_PROVIDER=gemini`, `AI_API_KEY` and `AI_FREE_TIER=true` (the data is fake). Another debt:
+`AI_PROVIDER=openai` and `AI_API_KEY` (leave `AI_MODEL` empty). Another debt:
 `npm run whatsapp:live -- --debt <id>`. Run `./scripts/db-reset.sh` again for a fresh start (a test
 can leave the debt promised or disputed).
 

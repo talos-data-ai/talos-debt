@@ -648,10 +648,12 @@ export async function currentPeriod(db: Db, c: { paid_until: Date | null; billin
   const row = (
     await db.query<{ period_start: Date; period_end: Date }>(
       `SELECT period_start, period_end FROM app.billing_charges
-        WHERE status = 'paid' AND reason <> 'upgrade' ORDER BY period_end DESC LIMIT 1`,
+        WHERE status = 'paid' AND reason <> 'upgrade' AND date_trunc('milliseconds', period_end) = $1
+        ORDER BY period_start DESC LIMIT 1`,
+      [c.paid_until],
     )
   ).rows[0];
-  if (row && row.period_end.getTime() === c.paid_until.getTime()) return { start: row.period_start, end: row.period_end };
+  if (row) return { start: row.period_start, end: row.period_end };
   const start = new Date(c.paid_until);
   if (c.billing_period === 'yearly') start.setUTCFullYear(start.getUTCFullYear() - 1);
   else start.setUTCMonth(start.getUTCMonth() - 1);

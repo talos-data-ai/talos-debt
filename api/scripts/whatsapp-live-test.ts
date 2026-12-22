@@ -17,7 +17,7 @@
  *
  * Development only: it refuses production, and every message goes to your own
  * number (WHATSAPP_DEV_REDIRECT_TO), never to a debtor. The data is the fake
- * sample data, so the free Gemini tier is allowed. Nothing secret is printed.
+ * sample data, so a free AI tier is allowed. Nothing secret is printed.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { buildApp } from '../src/app.js';
@@ -58,7 +58,7 @@ const need: Array<[string, unknown]> = [
   ['AI_API_KEY', config.AI_API_KEY],
 ];
 const missing = need.filter(([, v]) => !v).map(([k]) => k);
-if (config.AI_PROVIDER === 'none') missing.push('AI_PROVIDER=gemini');
+if (config.AI_PROVIDER === 'none') missing.push('AI_PROVIDER=openai');
 if (missing.length) stop(`fill these in api/.env first: ${missing.join(', ')} (see README, "The first real WhatsApp test").`);
 
 const graph = `https://graph.facebook.com/${config.WHATSAPP_API_VERSION}`;

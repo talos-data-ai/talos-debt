@@ -465,7 +465,7 @@ async function findDocuments(
   try {
     const q = await deps.llm.embed([text.slice(0, 2000)], 'query');
     return await withTenant(deps.pool, ctx, async (db) => {
-      const found = await searchDocuments(db, debtorId, q.vectors[0]!);
+      const found = await searchDocuments(db, debtorId, q.vectors[0]!, q.model, q.minScore);
       await db.query(
         `INSERT INTO ai.agent_runs (client_id, debtor_id, message_id, purpose, model, input_tokens, output)
          VALUES (app.current_client_id(), $1, $2, 'embed_query', $3, $4, $5)`,
