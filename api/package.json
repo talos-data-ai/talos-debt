@@ -16,7 +16,8 @@
     "zatca:onboard": "tsx scripts/zatca-onboard.ts",
     "plan:custom": "tsx scripts/plan-custom.ts",
     "mail:test": "tsx scripts/mail-test.ts",
-    "whatsapp:live": "tsx scripts/whatsapp-live-test.ts"
+    "whatsapp:live": "tsx scripts/whatsapp-live-test.ts",
+    "connect:live": "tsx scripts/connect-live-test.ts"
   },
   "private": "true",
   "type": "module",

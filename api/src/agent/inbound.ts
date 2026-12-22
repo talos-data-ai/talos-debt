@@ -67,23 +67,30 @@ async function resolveSender(deps: InboundDeps, from: string, toPhoneNumberId?: 
         )
       ).rows[0]?.client_id ?? null)
     : null;
-  const { rows } = await deps.workerPool.query<{ client_id: string; debtor_id: string; phone_id: string }>(
-    devReply
-      ? `SELECT m.client_id, m.debtor_id, m.phone_id
-           FROM app.messages m
-          WHERE m.direction = 'outbound' AND m.channel = 'whatsapp' AND m.phone_id IS NOT NULL
-            AND ($1::uuid IS NULL OR m.client_id = $1)
-          ORDER BY m.created_at DESC LIMIT 1`
-      : `SELECT p.client_id, p.debtor_id, p.id AS phone_id
-           FROM app.debtor_phones p
-           LEFT JOIN LATERAL (
-             SELECT max(m.created_at) AS last_out FROM app.messages m
-              WHERE m.client_id = p.client_id AND m.phone_id = p.id AND m.direction = 'outbound'
-           ) lo ON true
-          WHERE p.phone_e164 = $1 AND ($2::uuid IS NULL OR p.client_id = $2)
-          ORDER BY lo.last_out DESC NULLS LAST, p.created_at DESC
-          LIMIT 1`,
-    devReply ? [ownerOfNumber] : [from, ownerOfNumber],
+  type Found = { client_id: string; debtor_id: string; phone_id: string };
+  if (devReply) {
+    const last = await deps.workerPool.query<Found>(
+      `SELECT m.client_id, m.debtor_id, m.phone_id
+         FROM app.messages m
+        WHERE m.direction = 'outbound' AND m.channel = 'whatsapp' AND m.phone_id IS NOT NULL
+          AND ($1::uuid IS NULL OR m.client_id = $1)
+        ORDER BY m.created_at DESC LIMIT 1`,
+      [ownerOfNumber],
+    );
+    if (last.rows[0]) return last.rows[0];
+    // Nothing was sent yet (a new company being tried out): find the phone like anyone else's.
+  }
+  const { rows } = await deps.workerPool.query<Found>(
+    `SELECT p.client_id, p.debtor_id, p.id AS phone_id
+       FROM app.debtor_phones p
+       LEFT JOIN LATERAL (
+         SELECT max(m.created_at) AS last_out FROM app.messages m
+          WHERE m.client_id = p.client_id AND m.phone_id = p.id AND m.direction = 'outbound'
+       ) lo ON true
+      WHERE p.phone_e164 = $1 AND ($2::uuid IS NULL OR p.client_id = $2)
+      ORDER BY lo.last_out DESC NULLS LAST, p.created_at DESC
+      LIMIT 1`,
+    [from, ownerOfNumber],
   );
   return rows[0];
 }

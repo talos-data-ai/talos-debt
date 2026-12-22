@@ -207,6 +207,19 @@ Meta), `WHATSAPP_DEV_TEMPLATE=hello_world:en_US`, `META_APP_ID`, `WORKER_DATABAS
 `npm run whatsapp:live -- --debt <id>`. Run `./scripts/db-reset.sh` again for a fresh start (a test
 can leave the debt promised or disputed).
 
+### A new company with its own number, in one command (step 1.16)
+
+`npm run connect:live -- --to +9665XXXXXXXX` (in `api`; run `npm install` in `web` once) shows what a real
+client goes through, with the real Meta: it builds the dashboard, opens one public https address for it and
+the API, points Meta's webhook there, and prints the address to allow in Meta (Facebook Login for Business,
+Settings). Then sign up a company on that address, finish its setup and connect a number that is not on
+WhatsApp. Every message goes only to the phone given with `--to`; add it as a debtor's mobile. That person can
+write to the company's number and is answered at once; a reminder needs Meta's approval of the templates
+first, and a payment method on the company's WhatsApp account. The terminal shows the number, the templates
+and the messages. Needs `META_APP_ID`, `META_CONFIG_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_VERIFY_TOKEN`,
+`WORKER_DATABASE_URL` and the AI key; `WHATSAPP_TOKEN_KEY` is made and kept in `api/.env` if it is empty.
+The address changes with every run; it only has to be allowed again to connect another number.
+
 ### Scheduler (automatic reminders)
 
 The scheduler is a separate process. It plans and sends reminders, checks promises to
