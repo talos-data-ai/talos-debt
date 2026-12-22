@@ -6,7 +6,7 @@ import { createHmac } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { GeminiClient, type LlmClient, type LlmRequest, type LlmResponse } from '../src/ai/llm.js';
+import { GeminiClient, OpenAiClient, type LlmClient, type LlmRequest, type LlmResponse } from '../src/ai/llm.js';
 import { buildApp } from '../src/app.js';
 import { canonicalAmount, checkReply, normalizeDigits, parseDecision } from '../src/agent/decision.js';
 import { loadConfig } from '../src/config.js';
@@ -283,7 +283,55 @@ describe('Gemini client', () => {
     expect(call!.url).toContain('/models/gemini-3.5-flash-lite:generateContent');
     const body3 = JSON.parse(call!.init.body as string);
     expect(body3.generationConfig).toEqual({ responseMimeType: 'application/json', maxOutputTokens: 4096 });
-    expect(loadConfig({ NODE_ENV: 'development', DATABASE_URL: 'postgres://x/y' }).AI_MODEL).toBe('gemini-3.5-flash-lite');
+    const env = { NODE_ENV: 'development', DATABASE_URL: 'postgres://x/y', AI_API_KEY: 'k' };
+    expect(loadConfig({ ...env, AI_PROVIDER: 'gemini' })).toMatchObject({ AI_MODEL: 'gemini-3.5-flash-lite', AI_EMBED_MODEL: 'gemini-embedding-001' });
+    expect(loadConfig({ ...env, AI_PROVIDER: 'openai', AI_MODEL: '' })).toMatchObject({ AI_MODEL: 'gpt-6-luna', AI_EMBED_MODEL: 'text-embedding-3-large' });
+    // A model name left over from the other provider is named at start, not on every message.
+    expect(() => loadConfig({ ...env, AI_PROVIDER: 'openai', AI_MODEL: 'gemini-3.5-flash-lite' })).toThrow(/AI_MODEL=gemini.*not a model of AI_PROVIDER=openai/);
+    expect(() => loadConfig({ ...env, AI_PROVIDER: 'gemini', AI_EMBED_MODEL: 'text-embedding-3-large' })).toThrow(/AI_EMBED_MODEL/);
+  });
+
+  it('calls OpenAI, keeps nothing there, and reads JSON, files and token counts', async () => {
+    let call: { url: string; init: RequestInit } | undefined;
+    let answer: { status: number; body: unknown } = {
+      status: 200,
+      body: {
+        status: 'completed',
+        output: [{ type: 'reasoning' }, { type: 'message', content: [{ type: 'output_text', text: '{"intent":"greeting"}' }] }],
+        usage: { input_tokens: 200, output_tokens: 30 },
+      },
+    };
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      call = { url, init };
+      return new Response(JSON.stringify(answer.body), { status: answer.status });
+    }) as unknown as typeof fetch;
+    const ai = new OpenAiClient('KEY', 'gpt-6-luna', fakeFetch);
+    const res = await ai.generateJson({ system: 'Answer with JSON', user: 'U' });
+    expect(res).toEqual({ text: '{"intent":"greeting"}', model: 'gpt-6-luna', inputTokens: 200, outputTokens: 30, costUsd: null });
+    expect(call!.url).toBe('https://api.openai.com/v1/responses');
+    expect((call!.init.headers as Record<string, string>).Authorization).toBe('Bearer KEY');
+    const body = JSON.parse(call!.init.body as string);
+    expect(body).toMatchObject({ model: 'gpt-6-luna', store: false, text: { format: { type: 'json_object' } } });
+    expect(body.input[0]).toEqual({ role: 'developer', content: [{ type: 'input_text', text: 'Answer with JSON' }] });
+    expect(body).not.toHaveProperty('temperature');
+
+    // Receipts: pictures and PDFs go before the question; a type OpenAI cannot read is refused here.
+    const data = Buffer.from('x');
+    await ai.generateJson({ system: 'S', user: 'U', files: [{ mimeType: 'image/png', data }, { mimeType: 'application/pdf', data }] });
+    const content = JSON.parse(call!.init.body as string).input[1].content;
+    expect(content[0]).toMatchObject({ type: 'input_image', image_url: 'data:image/png;base64,eA==' });
+    expect(content[1]).toMatchObject({ type: 'input_file', file_data: 'data:application/pdf;base64,eA==' });
+    expect(content[2]).toEqual({ type: 'input_text', text: 'U' });
+    await expect(ai.generateJson({ system: 'S', user: 'U', files: [{ mimeType: 'image/heic', data }] })).rejects.toThrow(/cannot read/);
+
+    await new OpenAiClient('KEY', 'm', fakeFetch, undefined, 'ae').generateJson({ system: 'S', user: 'U' });
+    expect(call!.url).toBe('https://ae.api.openai.com/v1/responses');
+
+    // An answer cut short is never used, and a refused key is never repeated in the error.
+    answer = { status: 200, body: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'message', content: [{ type: 'output_text', text: '{"a":1}' }] }] } };
+    await expect(ai.generateJson({ system: 'S', user: 'U' })).rejects.toThrow(/incomplete: max_output_tokens/);
+    answer = { status: 401, body: { error: { message: 'Incorrect API key provided: sk-abc***xyz' } } };
+    await expect(ai.generateJson({ system: 'S', user: 'U' })).rejects.toThrow(/^AI error 401: the API key was refused$/);
   });
 });
 

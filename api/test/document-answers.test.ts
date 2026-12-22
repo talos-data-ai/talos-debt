@@ -13,7 +13,7 @@ import pg from 'pg';
 import { PDFDocument, StandardFonts } from 'pdf-lib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chunkText, extractPdfText, indexDocuments, toVector, type IndexDeps } from '../src/ai/documents.js';
-import { EMBED_DIMENSIONS, GeminiClient, type EmbedResponse, type LlmClient, type LlmRequest, type LlmResponse } from '../src/ai/llm.js';
+import { EMBED_DIMENSIONS, GeminiClient, OpenAiClient, type EmbedResponse, type LlmClient, type LlmRequest, type LlmResponse } from '../src/ai/llm.js';
 import { buildApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 import { createPool, withTenant } from '../src/db.js';
@@ -244,6 +244,19 @@ describe('reading and cutting text', () => {
       (async () => new Response(JSON.stringify({ embeddings: [{ values: [1] }] }), { status: 200 })) as unknown as typeof fetch,
     );
     await expect(bad.embed(['x'], 'query')).rejects.toThrow(/wrong shape/);
+  });
+
+  it('OpenAI embeds at 1536 numbers, in the order asked', async () => {
+    let body: Record<string, unknown> | undefined;
+    const vec = (x: number) => new Array(EMBED_DIMENSIONS).fill(x);
+    const fetchImpl = (async (_u: string, init: RequestInit) => {
+      body = JSON.parse(String(init.body));
+      return new Response(JSON.stringify({ data: [{ index: 1, embedding: vec(0.2) }, { index: 0, embedding: vec(0.1) }], usage: { prompt_tokens: 7 } }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const res = await new OpenAiClient('k', 'm', fetchImpl).embed(['a', 'b'], 'document');
+    expect(body).toMatchObject({ model: 'text-embedding-3-large', input: ['a', 'b'], dimensions: 1536 });
+    expect(res.vectors.map((v) => v[0])).toEqual([0.1, 0.2]);
+    expect(res).toMatchObject({ inputTokens: 7, minScore: 0.3, model: 'text-embedding-3-large' });
   });
 });
 

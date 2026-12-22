@@ -1,3 +1,4 @@
+import { AI_DEFAULTS } from './ai/llm.js';
 import 'dotenv/config';
 import { z } from 'zod';
 import { fromParts } from './login/mailer.js';
@@ -71,12 +72,14 @@ const schema = z.object({
   WORKER_DATABASE_URL: z.string().optional(),
 
   // AI model for the WhatsApp agent.
-  AI_PROVIDER: z.enum(['gemini', 'none']).default('none'),
+  AI_PROVIDER: z.enum(['openai', 'gemini', 'none']).default('none'),
   AI_API_KEY: z.string().optional(),
-  // Gemini 2.5 Flash is closed to new users (December 2026); Google names 3.5 Flash-Lite as its replacement.
-  AI_MODEL: z.string().default('gemini-3.5-flash-lite'),
+  // Left empty: the provider's default (AI_DEFAULTS in ai/llm.ts).
+  AI_MODEL: z.string().default(''),
   // The embedding model for searching the client's own documents (1.14); 1536 numbers per piece.
-  AI_EMBED_MODEL: z.string().default('gemini-embedding-001'),
+  AI_EMBED_MODEL: z.string().default(''),
+  // Where OpenAI keeps and processes the data. 'eu' and 'ae' (Emirates) work only once OpenAI approved them for the project.
+  OPENAI_REGION: z.enum(['global', 'eu', 'ae']).default('global'),
   // Free tiers may use what we send to improve the provider's models.
   // Allowed for fake development data only; refused in production.
   AI_FREE_TIER: z
@@ -221,6 +224,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(
       'A free AI tier is not allowed in production: it may use debtor data for training. Use a paid key and set AI_FREE_TIER=false.',
     );
+  }
+  const ai = AI_DEFAULTS[config.AI_PROVIDER === 'gemini' ? 'gemini' : 'openai'];
+  config.AI_MODEL ||= ai.model;
+  config.AI_EMBED_MODEL ||= ai.embedModel;
+  // A model name left over from the other provider would fail on every message.
+  if (config.AI_PROVIDER !== 'none') {
+    for (const name of ['AI_MODEL', 'AI_EMBED_MODEL'] as const) {
+      if (config[name].startsWith('gemini') !== (config.AI_PROVIDER === 'gemini')) {
+        throw new Error(`${name}=${config[name]} is not a model of AI_PROVIDER=${config.AI_PROVIDER}. Remove the ${name} line to use the default.`);
+      }
+    }
   }
   if (config.AI_PROVIDER !== 'none' && !config.AI_API_KEY) {
     throw new Error('AI_API_KEY is required when AI_PROVIDER is set.');

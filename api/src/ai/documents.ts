@@ -219,16 +219,24 @@ export interface FoundPiece {
 /**
  * The pieces closest to what the person wrote, from their own papers and the
  * company-wide ones only (never another debtor's), most similar first.
- * Inside withTenant, so RLS keeps it to this company.
+ * Only pieces read with the same model are compared: two models' numbers mean
+ * different things. Inside withTenant, so RLS keeps it to this company.
  */
-export async function searchDocuments(db: Db, debtorId: string, vector: number[], k = 4, minScore = 0.5): Promise<FoundPiece[]> {
+export async function searchDocuments(
+  db: Db,
+  debtorId: string,
+  vector: number[],
+  model: string,
+  minScore = 0.5,
+  k = 4,
+): Promise<FoundPiece[]> {
   const { rows } = await db.query<{ file: string; text: string; score: string }>(
     `SELECT d.file_name AS file, c.content AS text, (1 - (c.embedding <=> $2::vector))::text AS score
        FROM ai.document_chunks c JOIN app.documents d ON d.id = c.document_id
-      WHERE c.client_id = app.current_client_id() AND (c.debtor_id = $1 OR c.debtor_id IS NULL)
+      WHERE c.client_id = app.current_client_id() AND (c.debtor_id = $1 OR c.debtor_id IS NULL) AND c.model = $4
       ORDER BY c.embedding <=> $2::vector
       LIMIT $3`,
-    [debtorId, toVector(vector), k],
+    [debtorId, toVector(vector), k, model],
   );
   return rows.map((r) => ({ file: r.file, text: r.text, score: Number(r.score) })).filter((r) => r.score >= minScore);
 }
