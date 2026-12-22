@@ -104,6 +104,8 @@ Record the screen with the dashboard running against the real Meta (`WHATSAPP_CO
 2. For each, upload its video and describe the use in plain words, for example: *"Saudi companies connect their own WhatsApp number to Talos. Talos sends their payment reminders, which the company approved, to their own customers who owe them money, and answers their questions from the company's records."*
 3. Press **Submit for review**. Meta usually answers within a few days.
 
+**Done: approved on 18 December 2026** (submitted the same morning): `whatsapp_business_messaging`, `whatsapp_business_management` and `public_profile`.
+
 ### 7. Access verification
 
 Meta may ask for **Access verification** (a short form about Talos as a business that serves other businesses). It appears under **App settings, then Advanced**, or in the App Dashboard alerts. Fill it in with the same company details as business verification.
