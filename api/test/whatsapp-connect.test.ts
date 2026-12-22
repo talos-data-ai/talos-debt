@@ -350,6 +350,32 @@ describe('sending from the company\'s own number', () => {
     const ev = (await admin.query(`SELECT error FROM app.webhook_events WHERE payload->>'to_phone_number_id' = '200000000002'`)).rows[0];
     expect(ev.error).toBe('unknown_sender');
   });
+
+  it('in development, a first message from the test phone is found by its number when nothing was sent yet', async () => {
+    const hello = (id: string) => ({
+      object: 'whatsapp_business_account',
+      entry: [{ id: '200000000001', changes: [{ field: 'messages', value: {
+        metadata: { phone_number_id: '200000000002' },
+        messages: [{ id, from: MY_PHONE.slice(1), timestamp: String(SUNDAY_10AM.getTime() / 1000), type: 'text', text: { body: 'hello' } }],
+      } }] }],
+    });
+    const error = async (id: string) =>
+      (await admin.query(`SELECT error FROM app.webhook_events WHERE event_id = $1`, [`msg:${id}`])).rows[0].error;
+    // Not this company's debtor: another company's conversation with the same phone is never used.
+    await hook(hello('wamid.first.1'));
+    expect(await error('wamid.first.1')).toBe('unknown_sender');
+    const d = (
+      await admin.query(
+        `INSERT INTO app.debtors (client_id, ref_code, id_type, id_number, full_name, preferred_language)
+         VALUES ($1, 'D-900001', 'iqama', '2000000099', 'New Debtor', 'en') RETURNING id`,
+        [OTHER_CLIENT],
+      )
+    ).rows[0].id;
+    await admin.query(`INSERT INTO app.debtor_phones (client_id, debtor_id, phone_e164, is_primary, status) VALUES ($1, $2, $3, true, 'active')`, [OTHER_CLIENT, d, MY_PHONE]);
+    await hook(hello('wamid.first.2'));
+    const saved = await admin.query(`SELECT client_id, debtor_id FROM app.messages WHERE provider_message_id = 'wamid.first.2'`);
+    expect(saved.rows).toEqual([{ client_id: OTHER_CLIENT, debtor_id: d }]);
+  });
 });
 
 describe('Meta\'s webhooks about the account', () => {
