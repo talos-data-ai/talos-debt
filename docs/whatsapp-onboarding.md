@@ -104,7 +104,7 @@ Record the screen with the dashboard running against the real Meta (`WHATSAPP_CO
 2. For each, upload its video and describe the use in plain words, for example: *"Saudi companies connect their own WhatsApp number to Talos. Talos sends their payment reminders, which the company approved, to their own customers who owe them money, and answers their questions from the company's records."*
 3. Press **Submit for review**. Meta usually answers within a few days.
 
-**Done: approved on 18 December 2026** (submitted the same morning): `whatsapp_business_messaging`, `whatsapp_business_management` and `public_profile`.
+**Done: approved on 18 December 2026** (submitted the same morning): `whatsapp_business_messaging`, `whatsapp_business_management` and `public_profile`. Talos shows as a **Verified Tech Provider** (22 December 2026). The marketing offers on the same page (Marketing Messages API, Conversions API, ads that click to WhatsApp) are not used: Talos sends only the company's own payment reminders, as utility messages.
 
 ### 7. Access verification
 
