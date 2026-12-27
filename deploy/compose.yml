@@ -1,0 +1,181 @@
+# Talos on its own server (docs/self-hosting.md).
+#
+#   cd /opt/talos/app/deploy
+#   docker compose up -d --build          start or update everything
+#   docker compose ps                     what is running
+#   docker compose logs -f api            follow one part's log
+#
+# The secret settings are never in this folder: they live in /opt/talos/env
+# (api.env and db.env, readable by the talos user only). The data lives in
+# /opt/talos/data (the database and the uploaded files), on the encrypted disk.
+# Both folders can be moved with TALOS_ENV_DIR and TALOS_DATA_DIR.
+
+name: talos
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+# The API, the scheduler and the Najiz worker: one image, three processes.
+x-app: &app
+  image: talos-api:latest
+  # Built here from the repository (the api service), never downloaded.
+  pull_policy: never
+  env_file:
+    - ${TALOS_ENV_DIR:-/opt/talos/env}/api.env
+  environment: &app-environment
+    # These win over api.env, so the production basics cannot be set wrong by mistake.
+    NODE_ENV: production
+    HOST: 0.0.0.0
+    PORT: "3000"
+    STORAGE_DRIVER: local
+    STORAGE_LOCAL_DIR: /data/files
+    # Caddy's fixed address on the edge network (below): the only sender the API
+    # believes about the visitor's address.
+    TRUST_PROXY: 172.30.10.10
+    # The file system is read-only; Chromium and Node write only to /tmp.
+    HOME: /tmp
+  volumes:
+    - ${TALOS_DATA_DIR:-/opt/talos/data}/files:/data/files
+  user: "1000:1000"
+  read_only: true
+  tmpfs:
+    - /tmp:size=1g,mode=1777
+  shm_size: 1gb
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging: *logging
+  depends_on:
+    db:
+      condition: service_healthy
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    env_file:
+      - ${TALOS_ENV_DIR:-/opt/talos/env}/db.env
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: talos
+      TZ: UTC
+    volumes:
+      - ${TALOS_DATA_DIR:-/opt/talos/data}/postgres:/var/lib/postgresql/data
+    # On the backend network only: no port on the server, no way to the internet.
+    networks: [backend]
+    shm_size: 256mb
+    security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 60s
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d talos"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+  api:
+    <<: *app
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    command: ["node", "dist/src/server.js"]
+    networks: [backend, edge]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  scheduler:
+    <<: *app
+    command: ["node", "dist/src/scheduler/main.js"]
+    networks: [backend, egress]
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+
+  najiz:
+    <<: *app
+    command: ["node", "dist/src/najiz/main.js"]
+    networks: [backend, egress]
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
+
+  web:
+    image: talos-web:latest
+    pull_policy: never
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+    # Only cloudflared, on this same server, connects here (127.0.0.1).
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks:
+      edge:
+        ipv4_address: 172.30.10.10
+    environment:
+      XDG_CONFIG_HOME: /config
+      XDG_DATA_HOME: /data
+    user: "65532:65532"
+    read_only: true
+    tmpfs:
+      - /config:size=8m
+      - /data:size=8m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+    logging: *logging
+
+  # One-off setup jobs, never left running (docs/self-hosting.md):
+  #   docker compose run --rm tools /app/deploy/scripts/migrate.sh
+  #   docker compose run --rm tools /app/scripts/create-login-roles.sh
+  tools:
+    image: talos-api:latest
+    pull_policy: never
+    profiles: [tools]
+    env_file:
+      - ${TALOS_ENV_DIR:-/opt/talos/env}/db.env
+    working_dir: /app
+    entrypoint: []
+    command: ["true"]
+    networks: [backend]
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      HOME: /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+networks:
+  # The database's network: no way out to the internet.
+  backend:
+    internal: true
+  # Caddy and the API. Caddy's address is fixed so the API can trust it (TRUST_PROXY).
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.10.0/24
+  # The way out to the internet for the scheduler and the Najiz worker (Meta, the AI, email, Najiz).
+  egress: {}

@@ -2,9 +2,11 @@
  * Where uploaded files live (step 3.3). Only metadata goes in the database
  * (app.documents); the bytes go to one of these:
  *
- *   LocalDiskStorage  development and tests: a folder on this machine.
- *   GcsStorage        production: a private Google Cloud Storage bucket in
- *                     the Dammam region (me-central2). See docs/file-storage.md.
+ *   LocalDiskStorage  a folder on this machine: development and tests, and
+ *                     production on Talos's own server (an absolute folder on
+ *                     the encrypted disk, in the nightly backup: docs/self-hosting.md).
+ *   GcsStorage        a private Google Cloud Storage bucket in the Dammam
+ *                     region (me-central2). See docs/file-storage.md.
  *
  * Keys look like clients/<client id>/documents/<document id>. They never
  * contain file names, debtor names or ID numbers. Files are never

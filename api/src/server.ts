@@ -12,7 +12,9 @@ if (workerPool) await assertWorkerRole(workerPool);
 
 const storage = await createStorage(config);
 const app = buildApp(config, pool, { workerPool, storage });
-if (config.STORAGE_DRIVER === 'local') app.log.warn(`Files are stored on this machine in ${config.STORAGE_LOCAL_DIR} (development only)`);
+if (config.STORAGE_DRIVER === 'local') {
+  app.log.info(`Files are stored on this machine in ${config.STORAGE_LOCAL_DIR}: keep that folder on an encrypted disk and in the nightly backup`);
+}
 if (!workerPool) app.log.warn('WORKER_DATABASE_URL is not set: the WhatsApp webhook is off');
 if (config.AI_PROVIDER === 'none') app.log.warn('AI_PROVIDER is not set: incoming messages are saved but not answered');
 

@@ -221,8 +221,7 @@ describe('file storage (3.3)', () => {
   });
 
   it('Cloud Storage needs a bucket name', () => {
-    // (Production also refuses STORAGE_DRIVER=local, but production cannot start at all
-    // until real login replaces AUTH_MODE=dev, so that rule is checked in config.ts only.)
+    // (Files on the server's own disk in production: test/self-hosting.test.ts.)
     expect(() => loadConfig({ NODE_ENV: 'test', DATABASE_URL: API_URL, STORAGE_DRIVER: 'gcs' })).toThrow(/GCS_BUCKET/);
   });
 });

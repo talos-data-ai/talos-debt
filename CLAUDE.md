@@ -23,6 +23,7 @@ Interface languages: Arabic (right to left) and English. Debtor message language
 | `/api/src/najiz` | Najiz worker and robot that file on Najiz for clients (runs as its own process: `npm run najiz`) | Sal |
 | `/web` | Client dashboard and CRM (React) | Sal |
 | `/site` | The public website (Phase 7): a static site in Arabic and English | Sal |
+| `/deploy` | Production on Talos's own server: Docker images, Compose, Caddy, setup and update scripts (`docs/self-hosting.md`) | Karam |
 | `/docs` | Schema diagram and documentation | Both |
 
 **Rule:** only edit files in your own area. Schema changes go to `/db/migrations` as a new numbered file, through a pull request reviewed by Karam. Never edit an existing migration that has been applied.
@@ -92,6 +93,7 @@ Other files in `/db`: `db/roles/login_roles.sql` and `db/roles/check_login_roles
 - Every query that touches client data goes through `withTenant(pool, ctx, fn)` in `api/src/db.ts`. It opens a transaction and sets `app.client_id`, `app.user_id` and `app.actor_type` with `set_config(..., true)`. Never query client tables outside it.
 - The API connects as `talos_api` (member of `talos_app`). `assertRlsEnforced` stops the server from starting with a superuser or an RLS-bypassing role. Do not remove it.
 - **Login (step 4.2)** lives in `api/src/login/`: email and password, an HttpOnly `talos_session` cookie, forgot and reset password by email, invitations. Passwords are hashed with scrypt in the API; tokens are stored only as SHA-256 digests in the `auth` schema (0006), which the API reaches only through its functions. Every request that changes something with the cookie must send `x-talos: 1` (cross-site request forgery). After 8 wrong passwords the account waits 15 minutes; logins are limited per address. Reset links last 1 hour and invitations 72 hours, each works once and ends every other session of that person. Removing someone's access ends their sessions at once.
+- **Behind a proxy** (production: Caddy, `deploy/`), `TRUST_PROXY` names the proxy's address (IP addresses or CIDR ranges only, never `true`), so `req.ip` is the visitor's and the login, sign-up and contact limits count each visitor. Unset, forwarded headers are never trusted. The request log holds the method, the path without anything after `?` (reset and invitation links carry tokens there), the host and the visitor's address (`api/src/logging.ts`).
 - `AUTH_MODE=dev` also accepts the development headers (`x-client-id`, `x-user-id`), checked against `app.users` under RLS. It is refused in production; production also needs `APP_URL` on https and a real way to send email (`MAIL_DRIVER=microsoft365` or `smtp`).
 - Emails go through the `Mailer` interface (`api/src/login/mailer.ts`): written to `api/.data/mail` in development; in production through talosksa.com's Microsoft 365 (`MAIL_DRIVER=microsoft365`: `GraphMailer`, an app with its own secret sending through Microsoft Graph as the one mailbox in `MAIL_FROM`, never a password, as Microsoft is switching SMTP passwords off), or any other service by SMTP. Set up with `api/scripts/m365-mail-setup.ps1` and checked with `npm run mail:test -- --to <address>` (`docs/email.md`). Tests never call Microsoft. Bilingual, Arabic first.
 - Notifications store their facts in `data` with an `event` (for example `receipt`, `dispute`, `legal_ready`, `summary`); the dashboard builds the text in the reader's language. `title` stays as an English fallback. Any new notification sets `data.event`.
@@ -231,7 +233,7 @@ Other files in `/db`: `db/roles/login_roles.sql` and `db/roles/check_login_roles
 - **Several debts per debtor, each with its own instrument.** Instruments belong to the debtor; debts point to one. The same type and reference number (spaces and letter case ignored) is one instrument, shared by its debts (`instruments_one_per_reference`). Reuse it with `pickInstrument` instead of inserting a copy.
 - New records are written with the bulk functions in `api/src/intake/write.ts` (one statement for a whole list, ids made in code).
 - **Excel import:** one row per debt; rows with the same ID number are one debtor. Upload gives a check report and stores the parsed rows; nothing else is saved. Confirm checks the rows again against the current data and saves everything in one transaction, or nothing. Debtors already stored keep their details: only new debts and phones are added. Parsed rows are deleted from `app.imports` once the import is confirmed or cancelled. Limits: 5 MB, 5,000 rows.
-- **Files:** go through `FileStorage` (`api/src/storage/storage.ts`), never straight to disk or a bucket. Store the bytes first (`storeFile`, outside the transaction), then the row (`insertDocumentRow`, inside it), and remove the file if the row fails. The file type comes from the file's first bytes (`detectFileType`), never from its name. Production uses the Dammam bucket (`docs/file-storage.md`); `STORAGE_DRIVER=local` is refused there.
+- **Files:** go through `FileStorage` (`api/src/storage/storage.ts`), never straight to disk or a bucket. Store the bytes first (`storeFile`, outside the transaction), then the row (`insertDocumentRow`, inside it), and remove the file if the row fails. The file type comes from the file's first bytes (`detectFileType`), never from its name. Production on Talos's own server keeps files on its encrypted disk (`STORAGE_DRIVER=local` with an absolute `STORAGE_LOCAL_DIR`, set by `deploy/compose.yml`; a relative folder is refused in production), which must be in the nightly off-site backup; the Dammam bucket (`STORAGE_DRIVER=gcs`) stays possible (`docs/file-storage.md`).
 - With `@fastify/multipart`, options passed to `req.file()` replace all the plugin's limits, so always pass the full `UPLOAD_LIMITS` (see `readUpload`).
 - Enforceability (`/api/enforceability`): paper promissory notes and bills of exchange (`has_time_limit`) lose direct force one year after the new Enforcement Law starts. Set `ENFORCEMENT_LAW_START_DATE` once the date is published; until then they are flagged with no deadline.
 
@@ -262,7 +264,8 @@ Decided by Sal on 9 November 2026, after asking a lawyer: Talos may sign in to N
 
 - **Never commit secrets.** Use `.env` (ignored by git); `.env.example` lists the variables.
 - **Never commit real debtor or client data.** Development uses fake seed data only. Real data lives only in the Saudi-hosted production database.
-- Uploaded files are personal data too: only in the private Dammam bucket in production. Local development files go to `api/.data/` (ignored by git); never commit them.
+- Uploaded files are personal data too: in production only on Talos's own server's encrypted disk in Saudi Arabia (`/opt/talos/data/files`, in the nightly backup) or the private Dammam bucket. Local development files go to `api/.data/` (ignored by git); never commit them.
+- Production secrets live only in `/opt/talos/env` on the server (`api.env`, `db.env`, readable by the talos user only), never in the repository, an image or a log; git ignores every `*.env` file (`docs/self-hosting.md`).
 - This repository is public: keep business plans, pricing and client names out of it.
 
 ## Build plan and progress
@@ -271,7 +274,10 @@ This is the full list of steps to build the product. Finished steps are ticked a
 
 Owner: **S** = Sal (API, worker, web, AI), **K** = Karam (database, infrastructure, accounts), **S+K** = together.
 
-### Where things stand (last updated 6 December 2026)
+### Where things stand (last updated 27 December 2026)
+
+- **Talos runs on its own server (decided by Karam, December 2026):** a laptop in Jeddah with Ubuntu Server 26.04, an encrypted disk, SSH keys only, Tailscale for admins (Karam and Sal), the `ufw` firewall and Docker. `talosksa.com`'s DNS moved to Cloudflare (26 December 2026, every record copied, email unchanged), and a Cloudflare Tunnel routes `app.talosksa.com` to the server with no router port open. The production setup is in `deploy/` (database, API, scheduler, Najiz worker, Caddy serving the dashboard and the API on one address, hardened containers) with the runbook `docs/self-hosting.md`. Files are kept on the server's encrypted disk (`STORAGE_DRIVER=local` is now allowed in production with an absolute folder). Payments stay off (`PAYMENT_DRIVER=none`) until the new payment platform is chosen. Before real data: the nightly off-site backup with a restore test (6.2), a new Microsoft 365 email secret, and the privacy policy's line for Cloudflare (lawyer first).
+- For Sal: the compiled API (`npm run build`, then `node dist/src/server.js`) finds the authorization letter at `dist/assets/`, two folders above `dist/src/onboarding/letter.js`, not at `api/assets/`; the image copies it there (`deploy/api.Dockerfile`).
 
 - **Talos is registered for VAT (certificate sent by Sal, 8 December 2026):** 7.8b has started. Before the first invoice Sal confirms the name and commercial registration to print (the certificate's differ from `LEGAL_NAME`) and gives the national address and the English name; the runs against ZATCA happen on a machine that reaches it (`docs/zatca.md`).
 
@@ -311,6 +317,8 @@ Run these in order, as the admin account the provider gives you (it does not nee
 3. `ADMIN_DATABASE_URL="$ADMIN_URL" ./scripts/create-login-roles.sh` creates `talos_api` and `talos_jobs` with random 40-character passwords, checks them, and prints `DATABASE_URL` and `WORKER_DATABASE_URL` once. Put them straight into the secret manager. Rerun it to rotate the passwords.
 
 `$ADMIN_URL` must name the application database (not `postgres`) and should use `sslmode=require`. Never load `dev/seed.sql` outside development.
+
+On Talos's own server the same steps run through the tools job, against the database container: `docker compose run --rm tools /app/deploy/scripts/migrate.sh` (applies each new migration once, in one transaction, and refuses one changed after it was applied), then `docker compose run --rm tools /app/scripts/create-login-roles.sh` (`docs/self-hosting.md`).
 
 ### Phase 0: Foundations
 
@@ -357,7 +365,7 @@ Run these in order, as the admin account the provider gives you (it does not nee
 - [x] ~~2.3 Promise checks: mark a promise kept or broken on its date and restart reminders when broken (S)~~ (`api/src/scheduler/tasks.ts`)
 - [x] ~~2.4 After the last attempt with no reply, mark the debt ready for legal and alert the client (S)~~ (`api/src/scheduler/tasks.ts`)
 - [x] ~~2.5 Daily summary notification for each client (S)~~ (`api/src/scheduler/summary.ts`)
-- [ ] 2.6 Run the scheduler in production next to the API, as its own process, and the Najiz worker the same way with Chromium installed (K, with 6.8)
+- [ ] 2.6 Run the scheduler in production next to the API, as its own process, and the Najiz worker the same way with Chromium installed (K, with 6.8). Written: the `scheduler` and `najiz` services in `deploy/compose.yml`; left: the first start on the server
 
 ### Phase 3: Getting data in
 
@@ -385,7 +393,7 @@ Design comes first: every page is designed and approved by Sal before it is buil
 - [x] ~~4.7 Notifications: replies, payments to approve, disputes, legal-ready debts, in the reader's language (S, migration 0007)~~ (`web/src/pages/Notifications.tsx`)
 - [x] ~~4.8 Settings: follow-up rules, working hours and days, templates, team and roles (S)~~ (`web/src/pages/Settings.tsx`, `/api/settings/rules`, `/api/users`)
 - [x] ~~4.9 Client sign-up and onboarding: see 7.5 (S)~~
-- [ ] 4.10 Serve the dashboard and the API from one address in production, so the login cookie stays first-party (K, with 6.4)
+- [ ] 4.10 Serve the dashboard and the API from one address in production, so the login cookie stays first-party (K, with 6.4). Written: Caddy in `deploy/` (`Caddyfile`, `web.Dockerfile`) at `app.talosksa.com`; left: the first start on the server
 
 ### Phase 5: Legal escalation
 
@@ -410,14 +418,14 @@ Decided by Sal (10 November 2026), from his recordings of Najiz (`docs/najiz-fil
 
 ### Phase 6: Production
 
-- [ ] 6.1 Choose a Saudi cloud provider and region; separate development and production environments (K)
-- [ ] 6.2 Managed PostgreSQL with pgvector, backups and a tested restore, set up as in "Setting up a new database" (K)
-- [ ] 6.3 Secrets management (Meta token, app secret, AI key); never in the repository (K)
-- [ ] 6.4 Public HTTPS address for the API and the Meta webhook (K)
+- [x] ~~6.1 Choose where Talos runs (K)~~ (Talos's own server in Jeddah, December 2026: Ubuntu Server 26.04, encrypted disk, Tailscale, `ufw`, Docker; `docs/self-hosting.md`)
+- [ ] 6.2 PostgreSQL with pgvector, backups and a tested restore (K). The database runs in `deploy/compose.yml` (migrations with `deploy/scripts/migrate.sh`, login roles with `scripts/create-login-roles.sh`). Left: nightly encrypted off-site backups of the database, the files and the settings, and a real restore test, before any real data
+- [ ] 6.3 Secrets management (Meta token, app secret, AI key); never in the repository (K). On the server: `/opt/talos/env` (talos only, 600); left: a copy of `WHATSAPP_TOKEN_KEY` and the database password off the server
+- [ ] 6.4 Public HTTPS address for the API and the Meta webhook (K). `app.talosksa.com` through the Cloudflare Tunnel (26 December 2026); left: the first start, then the webhook in Meta (`https://app.talosksa.com/webhooks/whatsapp`)
 - [ ] 6.5 Paid AI plan with data terms that allow real debtor data (the free tier is refused in production) (S+K). Sal chose OpenAI (22 December 2026) and the client is built, tested with a fake only. Left: the account and key, a real run (`npm run whatsapp:live`, a receipt, a document) and the document score (0.3) checked on real papers, OpenAI's data processing agreement, zero data retention and the Emirates region asked for, and the lawyer's word on sending debtor data outside the Kingdom
 - [ ] 6.6 Talos's own WhatsApp number (for messages to client owners, such as the Nafath number), display name approved, payment method in Meta. Client companies bring their own numbers (1.16) (K)
 - [ ] 6.7 Monitoring and alerts: failed sends, webhook errors, AI errors and cost (K)
-- [ ] 6.8 Deploy pipeline from `main` (K)
+- [ ] 6.8 Deploy pipeline from `main` (K). By hand for now: `deploy/scripts/update.sh` (fast-forward to `main`, build, migrate, restart)
 - [ ] 6.9 Pilot with the first client: load real debts, measure money recovered, reply rate, dispute rate and staff time (S+K)
 
 ### Phase 7: Website, subscriptions and billing

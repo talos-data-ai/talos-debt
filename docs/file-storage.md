@@ -1,11 +1,20 @@
 # File storage (step 3.3)
 
 Uploaded files (promissory notes, contracts, IDs, receipts, Excel imports) are
-personal data. They are kept in a private Google Cloud Storage bucket in the
-Dammam region, and only reached through the API, which checks the client first.
+personal data. They are only reached through the API, which checks the client
+first, and they are kept in one of two places:
 
-The code is ready (`api/src/storage/storage.ts`). This page is the one-time
-setup once the Google Cloud account (bought through CNTXT) exists.
+- **Talos's own server (the pilot, decided by Karam, December 2026):** a folder
+  on the server's encrypted disk in Jeddah (`STORAGE_DRIVER=local`,
+  `/opt/talos/data/files` on the server, `/data/files` in the containers). Files
+  there exist nowhere else until the nightly off-site backup is in place, so it
+  must be in place before real files go in. See `docs/self-hosting.md`.
+- **A private Google Cloud Storage bucket in the Dammam region**
+  (`STORAGE_DRIVER=gcs`): the code is ready, and the rest of this page is its
+  one-time setup, once the Google Cloud account (bought through CNTXT) exists.
+
+The rules below hold for both: the same keys, never overwritten, the type read
+from the file itself, and a fingerprint for every file.
 
 ## What the code does
 
@@ -18,7 +27,8 @@ setup once the Google Cloud account (bought through CNTXT) exists.
 - Each file gets a SHA-256 fingerprint, stored with its details, so it can be shown
   later that it was not changed (evidence for Najiz).
 - Development and tests keep files in a local folder (`STORAGE_LOCAL_DIR`).
-  Production refuses that and needs `STORAGE_DRIVER=gcs`.
+  Production allows a local folder only as an absolute path (on Talos's own
+  server: `/data/files`), so it never depends on where the process starts.
 
 ## Setting up the bucket
 
