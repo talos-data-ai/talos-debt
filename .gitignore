@@ -4,6 +4,8 @@ build/
 .env
 .env.*
 !.env.example
+# Production settings (deploy/): only the examples belong in git.
+*.env
 *.log
 .DS_Store
 .replit.local

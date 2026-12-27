@@ -1,7 +1,8 @@
 import multipart from '@fastify/multipart';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type pg from 'pg';
-import type { Config } from './config.js';
+import { trustProxyOption, type Config } from './config.js';
+import { logRequest } from './logging.js';
 import { dashboardRoutes } from './routes/dashboard.js';
 import { debtorRoutes } from './routes/debtors.js';
 import { documentRoutes } from './routes/documents.js';
@@ -71,7 +72,10 @@ export interface AppDeps {
 export function buildApp(config: Config, pool: pg.Pool, deps: AppDeps = {}): FastifyInstance {
   // Fastify logs method, URL and status only, never request bodies (debtor data).
   const app = Fastify({
-    logger: config.NODE_ENV === 'test' ? false : { level: config.LOG_LEVEL },
+    logger: config.NODE_ENV === 'test' ? false : { level: config.LOG_LEVEL, serializers: { req: logRequest } },
+    // Only the proxy named in TRUST_PROXY may say who the visitor is (X-Forwarded-For);
+    // the login, sign-up and contact limits count per visitor address (req.ip).
+    trustProxy: trustProxyOption(config),
   });
 
   const whatsapp =

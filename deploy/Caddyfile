@@ -1,0 +1,78 @@
+# Caddy in front of Talos (deploy/compose.yml).
+#
+# Visitors reach https://app.talosksa.com through Cloudflare, which keeps the
+# HTTPS certificate and sends the request down the Cloudflare Tunnel to this
+# server. cloudflared (on the server itself, not in a container) passes it to
+# 127.0.0.1:8080, which is this Caddy. Nothing else can reach it: the port is
+# published on 127.0.0.1 only, and no router port is open.
+{
+	admin off
+	auto_https off
+	persist_config off
+
+	servers {
+		# Requests come from cloudflared through Docker's private network. Only
+		# then is the visitor's address taken from Cloudflare's header.
+		trusted_proxies static private_ranges
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+:8080 {
+	encode zstd gzip
+
+	# The API takes documents up to MAX_UPLOAD_MB (10) and Excel files up to 5 MB.
+	request_body {
+		max_size 12MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), usb=()"
+		# The page may never be put in a frame, nor change where its links and
+		# plugins come from. Scripts are not limited here yet: Meta's sign-up
+		# window and the payment provider's card form load their own.
+		Content-Security-Policy "frame-ancestors 'none'; base-uri 'self'; object-src 'none'"
+		-Server
+	}
+
+	# The API and the webhooks (Meta, payments).
+	@api path /api/* /webhooks/*
+	handle @api {
+		reverse_proxy api:3000 {
+			# The API counts login and sign-up attempts per visitor: tell it who
+			# the visitor is (it trusts this header from Caddy only: TRUST_PROXY).
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+
+	# Everything else is the dashboard: files from the build, and index.html for
+	# every page address, so a page can be reloaded or opened from a link.
+	handle {
+		root * /srv
+		# Built files have a fingerprint in their name: keep them a year.
+		@hashed path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		# Pages are always checked again, so a new version shows at once.
+		@pages not path /assets/*
+		header @pages Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+
+	# One line per request, without the request's headers and without anything
+	# after "?" in the address: password reset and invitation links carry their
+	# one-time token there, and tokens never go into a log.
+	log {
+		output stdout
+		format filter {
+			request>headers delete
+			request>uri regexp \?.* ?(removed)
+			resp_headers delete
+			wrap json
+		}
+	}
+}

@@ -1,5 +1,7 @@
 import { AI_DEFAULTS } from './ai/llm.js';
 import 'dotenv/config';
+import { isIP } from 'node:net';
+import path from 'node:path';
 import { z } from 'zod';
 import { fromParts } from './login/mailer.js';
 
@@ -7,6 +9,17 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(3000),
   HOST: z.string().default('0.0.0.0'),
+  // Behind a reverse proxy (production: Caddy in deploy/), the proxy's own address, so
+  // the client address used for login, sign-up and contact limits is the visitor's and
+  // not the proxy's. One or more IP addresses or CIDR ranges, comma separated. Leave
+  // empty when the API is reached directly: then forwarded headers are never trusted.
+  TRUST_PROXY: z
+    .string()
+    .optional()
+    .refine(
+      (v) => v === undefined || v.split(',').every((part) => isIpOrCidr(part.trim())),
+      'one or more IP addresses or CIDR ranges, comma separated (never "true")',
+    ),
   // The API connects as a login role that is a member of talos_app (RLS applies).
   DATABASE_URL: z.string().min(1),
   // Login. Staff always log in with email and password (a session cookie).
@@ -161,9 +174,10 @@ const schema = z.object({
   NAJIZ_STALE_MINUTES: z.coerce.number().int().min(2).max(120).default(5),
   NAJIZ_POLL_SECONDS: z.coerce.number().int().min(1).max(300).default(3),
 
-  // Uploaded files (step 3.3). 'local' is a folder on this machine: development
-  // and tests only. Production uses a private Google Cloud Storage bucket in
-  // the Dammam region (docs/file-storage.md).
+  // Uploaded files (step 3.3). 'local' is a folder on this machine: in development and
+  // tests, and in production on Talos's own server (an encrypted disk in Saudi Arabia,
+  // with an absolute STORAGE_LOCAL_DIR that is in the nightly backup: docs/self-hosting.md).
+  // 'gcs' is a private Google Cloud Storage bucket in the Dammam region (docs/file-storage.md).
   STORAGE_DRIVER: z.enum(['local', 'gcs']).default('local'),
   STORAGE_LOCAL_DIR: z.string().default('.data/files'),
   GCS_BUCKET: z.string().optional(),
@@ -239,9 +253,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   if (config.AI_PROVIDER !== 'none' && !config.AI_API_KEY) {
     throw new Error('AI_API_KEY is required when AI_PROVIDER is set.');
   }
-  if (config.NODE_ENV === 'production' && config.STORAGE_DRIVER !== 'gcs') {
+  if (config.NODE_ENV === 'production' && config.STORAGE_DRIVER === 'local' && !path.isAbsolute(config.STORAGE_LOCAL_DIR)) {
+    // A relative folder would depend on where the process happens to start, and could
+    // land inside the code folder. Production names one fixed folder (deploy/: /data/files).
     throw new Error(
-      'STORAGE_DRIVER=local is not allowed in production: files must go to the private bucket in Saudi Arabia (STORAGE_DRIVER=gcs).',
+      'STORAGE_LOCAL_DIR must be an absolute folder in production (for example /data/files), on the encrypted disk and in the nightly backup.',
     );
   }
   if (config.STORAGE_DRIVER === 'gcs' && !config.GCS_BUCKET) {
@@ -303,4 +319,19 @@ function checkInvoicing(config: Config) {
   if (['sandbox', 'simulation', 'core'].includes(config.ZATCA_MODE) && (!config.ZATCA_CSID_TOKEN || !config.ZATCA_CSID_SECRET)) {
     throw new Error(`ZATCA_MODE=${config.ZATCA_MODE} needs ZATCA_CSID_TOKEN and ZATCA_CSID_SECRET (npm run zatca:onboard).`);
   }
+}
+
+function isIpOrCidr(value: string): boolean {
+  const [address, bits, ...rest] = value.split('/');
+  const version = isIP(address ?? '');
+  if (version === 0 || rest.length > 0) return false;
+  if (bits === undefined) return true;
+  if (!/^\d{1,3}$/.test(bits)) return false;
+  return Number(bits) <= (version === 4 ? 32 : 128);
+}
+
+/** Fastify's trustProxy option: only the proxy addresses named in TRUST_PROXY, otherwise none. */
+export function trustProxyOption(config: Pick<Config, 'TRUST_PROXY'>): string[] | false {
+  if (!config.TRUST_PROXY) return false;
+  return config.TRUST_PROXY.split(',').map((part) => part.trim());
 }
