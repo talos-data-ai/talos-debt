@@ -70,7 +70,8 @@ Done already on the server: Ubuntu Server with an encrypted disk, updates,
 sleep turned off, SSH keys only, Tailscale, the `ufw` firewall, Docker, and the
 Cloudflare Tunnel with `app.talosksa.com` routed to `http://127.0.0.1:8080` (write `127.0.0.1` rather than `localhost`, which may mean the IPv6 address first, where Caddy does not listen).
 
-Run everything below **on the server as the talos user** (over SSH).
+Run everything below **on the server as the talos user** (over SSH). First done
+on 28 December 2026: `app.talosksa.com` answers, with an empty database.
 
 **1. Get the code.**
 ```bash
@@ -92,32 +93,63 @@ cd /opt/talos/app/deploy
 docker compose build
 ```
 
-**4. Put the API settings on the server.** Start from `deploy/api.env.example`:
-it lists every setting production needs. From your own computer, copy your
-settings file straight to the server over SSH (never by chat or email), for
-example in PowerShell:
+**4. Put the API settings on the server.** Start from your own settings file
+(the one you use on your computer) and copy it straight to the server over SSH,
+never by chat or email. On Windows, find the file in File Explorer, hold Shift,
+right-click it and choose **Copy as path**. A `.env` file is often inside a
+folder and hidden: `Get-ChildItem -Force <folder>` shows it. Then, in PowerShell
+on your computer:
 ```powershell
-scp .\api.env talos@talos-server:/opt/talos/env/api.env
+scp "C:\Users\<you>\...\.env" talos@talos-server:/opt/talos/env/api.env
 ```
-Then on the server:
+Then on the server, tidy it:
 ```bash
-chmod 600 /opt/talos/env/api.env
-nano /opt/talos/env/api.env
+/opt/talos/app/deploy/scripts/clean-env.sh
 ```
-Check it against `deploy/api.env.example`. In particular:
-- **Remove** every development setting: `WHATSAPP_DEV_REDIRECT_TO`,
-  `WHATSAPP_DEV_TEMPLATE`, `WHATSAPP_PHONE_NUMBER_ID`, `NODE_ENV=development`,
-  `AUTH_MODE=dev`, `APP_URL=http://...`, `MAIL_DRIVER=log`, `AI_FREE_TIER=true`,
-  and any `STORAGE_*` line (compose sets those).
-- **Set** `AUTH_MODE=session`, `APP_URL=https://app.talosksa.com`, `AI_FREE_TIER=false`,
-  `PAYMENT_DRIVER=none`, `ZATCA_MODE=off`.
-- **Make** `WHATSAPP_TOKEN_KEY` once with `openssl rand -base64 32`, and keep a copy
-  **somewhere safe off the server** (your password manager). It must never change
-  once a company has connected its WhatsApp number.
-- Leave `DATABASE_URL` and `WORKER_DATABASE_URL` for step 6.
+It makes the file readable by the talos user only, removes Windows line endings,
+the lines production refuses or compose sets itself (`WHATSAPP_DEV_*`,
+`WHATSAPP_PHONE_NUMBER_ID`, `NODE_ENV`, `HOST`, `PORT`, `STORAGE_*`, `TRUST_PROXY`),
+`PRICING_FILE` (a file on your computer, which the server cannot read, so the
+API would stop at start; prices come back with the payment platform), and every
+empty line such as `CONTACT_INBOX=` (an empty value is not "unset": an empty email
+address fails its check and the API stops). It lists the names that are left,
+never a value, so the list is safe to show.
+
+Then add or change the production lines. Open the file with
+`nano /opt/talos/env/api.env` (Ctrl+O, Enter to save, Ctrl+X to close), compare it
+with `deploy/api.env.example`, and make sure it has:
+```
+AUTH_MODE=session
+APP_URL=https://app.talosksa.com
+WHATSAPP_CONNECT=meta
+AI_FREE_TIER=false
+PAYMENT_DRIVER=none
+ZATCA_MODE=off
+MAIL_DRIVER=microsoft365
+MAIL_FROM=Talos <no-reply@talosksa.com>
+MS_TENANT_ID=...
+MS_CLIENT_ID=...
+MS_CLIENT_SECRET=...
+```
+Keep each name once (remove the old line when you change one). Then make `WHATSAPP_TOKEN_KEY`, once, straight into the file:
+```bash
+echo "WHATSAPP_TOKEN_KEY=$(openssl rand -base64 32)" >> /opt/talos/env/api.env
+grep '^WHATSAPP_TOKEN_KEY=' /opt/talos/env/api.env   # shown on your screen only
+clear
+```
+Save that value **somewhere safe off the server** (the password manager) before
+you clear the screen. It must never change once a company has connected its
+WhatsApp number, and without it every company would have to connect again.
+
+The settings file on your computer holds every key too: keep it out of folders
+that sync to a cloud (OneDrive, Google Drive), or in the password manager.
+
+`DATABASE_URL` and `WORKER_DATABASE_URL` come in step 6 (a line copied from your
+computer points at your computer's database and is replaced there).
 
 **5. Start the database and apply the migrations.**
 ```bash
+cd /opt/talos/app/deploy
 docker compose up -d db
 docker compose run --rm tools /app/deploy/scripts/migrate.sh
 ```
@@ -127,32 +159,57 @@ stops the run (never edit an applied migration: add a new numbered file).
 
 **6. Create the login roles.**
 ```bash
-docker compose run --rm tools /app/scripts/create-login-roles.sh
+/opt/talos/app/deploy/scripts/save-login-roles.sh
 ```
-Type `talos` when it asks for the database name. It prints `DATABASE_URL` and
-`WORKER_DATABASE_URL` once: paste them straight into `/opt/talos/env/api.env`
-(`nano`), and nowhere else.
+It runs `scripts/create-login-roles.sh` in the tools job and writes
+`DATABASE_URL` and `WORKER_DATABASE_URL` straight into `api.env` (replacing any
+old ones), so the passwords never appear on the screen. It shows the safety
+check (`PASS: login roles are set up safely`). The same command rotates the
+passwords later (then `docker compose up -d`).
 
 **7. Check the settings before starting.**
 ```bash
-docker compose run --rm api node --input-type=module -e "const { loadConfig } = await import('./dist/src/config.js'); loadConfig(); console.log('Settings OK')"
+docker compose run --rm api node --input-type=module -e "const { loadConfig } = await import('./dist/src/config.js'); const { loadPricing } = await import('./dist/src/billing/pricing.js'); loadPricing(loadConfig()); console.log('Settings OK')"
 ```
 It prints `Settings OK`, or names the setting that is wrong.
 
 **8. Start everything.**
 ```bash
 docker compose up -d
+sleep 30
 docker compose ps
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/
+curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/api/me
+docker compose logs --tail 15 scheduler najiz
 ```
-After a minute, `api` and `web` show `healthy`, and `scheduler` and `najiz` `running`.
-Open **https://app.talosksa.com**.
+`db`, `api` and `web` show `healthy`, and `scheduler` and `najiz` `Up`. The two
+`curl` lines print `200` (the dashboard) and `401` (the API answers and asks for a
+login). The `80/tcp, 443/tcp, 2019/tcp` shown for `web` are only labels from the
+Caddy image: the only port opened is `127.0.0.1:8080`. Then open
+**https://app.talosksa.com** from any device: the login page shows.
 
-**9. Test the email** (after Microsoft has applied the permission, docs/email.md):
+**9. The first account.** The database starts empty. Accounts are made through
+sign-up (**https://app.talosksa.com/signup**), the same door every client uses.
+To try the live system:
+- use a test company name (for example "Talos Test"): a company can sign up
+  only once, so never a real client's name;
+- use a test email such as `you+test@talosksa.com` (it arrives in your own inbox
+  and keeps your real address free);
+- add no real debtors and connect no WhatsApp number to it;
+- the first 10 companies are founding members (a free first month). A test
+  company takes one of those places, so give it back:
+  ```bash
+  /opt/talos/app/deploy/scripts/founding-place.sh                  # list, with each id
+  /opt/talos/app/deploy/scripts/founding-place.sh --release <id>   # give the place back
+  ```
+
+**10. Test the email** (after Microsoft has applied the permission, docs/email.md):
 ```bash
 docker compose run --rm api node dist/scripts/mail-test.js --to you@talosksa.com
 ```
+"Forgot password" on the login page is a second test: the link arrives by email.
 
-**10. Point Meta at the webhook.** In the Meta app (WhatsApp, Configuration):
+**11. Point Meta at the webhook.** In the Meta app (WhatsApp, Configuration):
 callback URL `https://app.talosksa.com/webhooks/whatsapp`, verify token = the
 `WHATSAPP_VERIFY_TOKEN` in `api.env` (docs/whatsapp-onboarding.md).
 
@@ -187,6 +244,34 @@ Run in `/opt/talos/app/deploy`:
 3. Check from anywhere over Tailscale: `ssh talos@talos-server`, then
    `cd /opt/talos/app/deploy && docker compose ps`.
 
+## When something goes wrong
+
+**The passphrase was typed wrong three times** (the screen stops with messages
+about waiting for the disk, then an `emergency` or `dracut` prompt). Open the
+disk by hand at that prompt, then carry on starting:
+```bash
+cryptsetup open /dev/nvme0n1p3 dm_crypt-0      # asks for the passphrase again
+vgchange -ay                                    # mind the space before -ay
+exit
+```
+If it still hangs, hold the power button, start again, and type the passphrase
+slowly (the keyboard layout at that screen is English).
+
+**The server started but cannot be reached** (Tailscale shows it offline, the app
+does not load). At the laptop, log in and run `ip -4 addr show enp3s0`. No
+`inet 192.168.100.201` line means it has no network: check the Ethernet cable is
+in one of the router's LAN ports (lights on both ends), then
+`sudo networkctl reconfigure enp3s0`. The address comes from the router (DHCP):
+reserve `192.168.100.201` for the laptop in the router's settings so it never
+changes, and label the cable.
+
+**The app shows "Bad gateway" or error 502** while `docker compose ps` is healthy:
+the tunnel's route must point to `http://127.0.0.1:8080`, not `localhost`
+(Cloudflare: Networking, Tunnels, talos-server, Published application routes).
+
+**A part keeps restarting:** `docker compose logs --tail 50 api` (or `scheduler`,
+`najiz`, `web`) names the problem; a settings error is named exactly as in step 7.
+
 ## Before any real client data
 
 These are required before the first real debtor or file goes in:
@@ -200,10 +285,17 @@ These are required before the first real debtor or file goes in:
   `api/scripts/m365-mail-setup.ps1` again, delete the old secret in Entra, and put
   the new one only in `api.env`.
 - **Monitoring**: an alert when `https://app.talosksa.com` stops answering (6.7).
+- **Two-step login** on every Cloudflare, Tailscale, GitHub, Meta and Microsoft
+  account that can change Talos's domain, server or code. In Cloudflare, Karam
+  and Sal each have their own member account (Super Administrator); never share
+  one login.
+- **`CONTACT_INBOX`** (the website's contact form and the WhatsApp set-up help
+  emails go there) and **`LEGAL_CR`** (Talos's 10-digit commercial registration,
+  printed on the authorization letter) in `api.env`.
 
 ## Rotating secrets
 
-- **Database login roles:** run step 6 again, put the new URLs in `api.env`, then
+- **Database login roles:** `deploy/scripts/save-login-roles.sh` (step 6), then
   `docker compose up -d`. The old passwords stop working at once.
 - **Database admin password:** change it in PostgreSQL, then in `db.env`.
 - **Email secret:** `docs/email.md` (every 24 months, or after any leak).
@@ -220,3 +312,7 @@ These are required before the first real debtor or file goes in:
   Caddy already forbids framing the page and changing its base address. A full
   policy needs the exact addresses that Meta's sign-up window and the new payment
   provider load, checked in a real browser.
+- **Prices on the server.** `PRICING_FILE` names a file, and the containers see
+  only their own folders, so the prices file needs a read-only mount in
+  `deploy/compose.yml` (or `PRICING_JSON`) when payments come back. Until then the
+  billing page shows plans without prices.
